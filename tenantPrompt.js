@@ -8,7 +8,6 @@ import { generateAiReply } from './aiRouter.js';
 import {
   isQuickRepliesEnabled,
   formatWelcomeWithQuickReplies,
-  formatQuickReplyMenu,
   formatQuickReplyAnswer,
   matchQuickReply,
   quickReplyMenuOptions,
@@ -131,7 +130,7 @@ export async function previewTenantChat(tenant, question = '') {
     if (hit?.type === 'menu') {
       return {
         welcome,
-        reply: formatQuickReplyMenu(tenant),
+        reply: formatWelcomeWithQuickReplies(tenantWelcomeMessage(tenant), tenant),
         mode: 'quick-menu',
         customKnowledge: custom,
         menuOptions,

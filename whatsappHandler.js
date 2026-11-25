@@ -49,7 +49,6 @@ import {
 import {
   isQuickRepliesEnabled,
   formatWelcomeWithQuickReplies,
-  formatQuickReplyMenu,
   formatQuickReplyAnswer,
   matchQuickReply,
 } from './quickReplies.js';
@@ -421,7 +420,11 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
         if (qrEnabled) {
           const hit = matchQuickReply(messageText, liveTenant.quick_replies, { selectedId });
           if (hit?.type === 'menu') {
-            await sendWithTyping(sock, senderJid, formatQuickReplyMenu(liveTenant));
+            await sendWithTyping(
+              sock,
+              senderJid,
+              formatWelcomeWithQuickReplies(tenantWelcomeMessage(liveTenant), liveTenant)
+            );
             await recordHandledTurn(liveTenant, senderJid);
             return;
           }

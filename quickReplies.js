@@ -1,6 +1,6 @@
 import { normalizeBusinessCategory } from './tenantCatalog.js';
 
-const MAX_BUTTONS = 4;
+export const MAX_SERVICES = 20;
 
 function button(number, label, keywords, reply, link = '') {
   return {
@@ -17,7 +17,7 @@ export const QUICK_REPLY_PRESETS = {
   real_estate: {
     id: 'real_estate',
     label: 'Real Estate & Property',
-    welcome_extra: 'Reply with a number (1–4) or type a topic — for example *price* or *visit*.',
+    welcome_extra: '',
     buttons: [
       button(
         1,
@@ -52,7 +52,7 @@ export const QUICK_REPLY_PRESETS = {
   it_software: {
     id: 'it_software',
     label: 'IT & Software Agency',
-    welcome_extra: 'Reply 1–4, or type *services*, *pricing*, or *demo*.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Services', ['services', 'service', 'what do you do', 'offer'], 'We build websites, WhatsApp automation, and digital growth systems.\n\nEdit this list to match what you actually sell.'),
       button(2, 'Pricing', ['price', 'pricing', 'cost', 'packages', 'quote'], 'Packages start from a monthly retainer. Share your requirement and we will send a quote.\n\nReplace this with your real packages.'),
@@ -63,7 +63,7 @@ export const QUICK_REPLY_PRESETS = {
   ecommerce: {
     id: 'ecommerce',
     label: 'E-Commerce & Retail',
-    welcome_extra: 'Reply 1–4 or ask about a product, order, or offer.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Shop / Catalog', ['shop', 'catalog', 'products', 'store'], 'Browse our latest products here.\n\nAdd your store URL in the link field.'),
       button(2, 'Offers', ['offer', 'offers', 'discount', 'sale', 'deal'], 'Current offers:\n\nEdit this with today’s discounts or coupon codes.'),
@@ -74,7 +74,7 @@ export const QUICK_REPLY_PRESETS = {
   healthcare: {
     id: 'healthcare',
     label: 'Healthcare & Clinic',
-    welcome_extra: 'Reply 1–4 or type *appointment*.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Services', ['service', 'services', 'treatment', 'doctor'], 'We offer consultations and listed treatments.\n\nEdit this with your specialties.'),
       button(2, 'Timings', ['time', 'timing', 'hours', 'open', 'closed'], 'Clinic hours:\nMon–Sat, 9:00 AM – 7:00 PM\n\nUpdate this to your real schedule.'),
@@ -85,7 +85,7 @@ export const QUICK_REPLY_PRESETS = {
   gym: {
     id: 'gym',
     label: 'Gym & Fitness',
-    welcome_extra: 'Reply 1–4 or ask about membership.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Memberships', ['membership', 'join', 'plans', 'fees', 'price'], 'Membership plans:\n\nEdit this with monthly / quarterly / annual fees.'),
       button(2, 'Timings', ['time', 'timing', 'hours', 'open'], 'Open daily 6:00 AM – 10:00 PM.\n\nUpdate to your hours.'),
@@ -96,7 +96,7 @@ export const QUICK_REPLY_PRESETS = {
   restaurant: {
     id: 'restaurant',
     label: 'Restaurant & Food',
-    welcome_extra: 'Reply 1–4 or type *menu* / *book*.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Menu', ['menu', 'food', 'dishes'], 'Here is our menu.\n\nAdd a menu PDF or website link.'),
       button(2, 'Today’s Specials', ['special', 'specials', 'today', 'offer'], 'Today’s specials:\n\nUpdate this daily if you like.'),
@@ -107,7 +107,7 @@ export const QUICK_REPLY_PRESETS = {
   education: {
     id: 'education',
     label: 'Education & Coaching',
-    welcome_extra: 'Reply 1–4 or ask about a course.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Courses', ['course', 'courses', 'class', 'program'], 'Courses we offer:\n\nList batches and subjects here.'),
       button(2, 'Fees', ['fee', 'fees', 'price', 'pricing', 'admission'], 'Fee details:\n\nAdd your actual fee structure.'),
@@ -118,7 +118,7 @@ export const QUICK_REPLY_PRESETS = {
   travel: {
     id: 'travel',
     label: 'Tour & Travels',
-    welcome_extra: 'Reply 1–4 or tell us your destination.',
+    welcome_extra: '',
     buttons: [
       button(1, 'Packages', ['package', 'packages', 'tour', 'tours', 'trip'], 'Popular packages:\n\nEdit with destinations and durations.'),
       button(2, 'Pricing', ['price', 'pricing', 'cost', 'quote'], 'Prices depend on dates and group size. Share destination + travel dates for a quote.'),
@@ -129,7 +129,7 @@ export const QUICK_REPLY_PRESETS = {
   general: {
     id: 'general',
     label: 'General Business',
-    welcome_extra: 'Reply with a number (1–4) or type what you need.',
+    welcome_extra: '',
     buttons: [
       button(1, 'About Us', ['about', 'who', 'company'], 'A short introduction to our business.\n\nReplace this with who you are and who you serve.'),
       button(2, 'Services', ['service', 'services', 'offer', 'what do you do'], 'What we offer:\n\nList 3–5 services in plain language.'),
@@ -144,19 +144,23 @@ export function getQuickReplyPreset(category) {
   return QUICK_REPLY_PRESETS[id] || QUICK_REPLY_PRESETS.general;
 }
 
+export function emptyService(number = 1) {
+  return {
+    id: `opt_${number}`,
+    number,
+    label: '',
+    keywords: [],
+    reply: '',
+    link: '',
+  };
+}
+
 export function emptyQuickReplies(category = 'general') {
   return {
     enabled: false,
     preset: normalizeBusinessCategory(category),
     welcome_extra: '',
-    buttons: [1, 2, 3, 4].map((n) => ({
-      id: `opt_${n}`,
-      number: n,
-      label: '',
-      keywords: [],
-      reply: '',
-      link: '',
-    })),
+    buttons: [emptyService(1)],
   };
 }
 
@@ -175,26 +179,34 @@ function asKeywords(value) {
 }
 
 export function normalizeQuickReplies(raw, category = 'general') {
-  const fallback = emptyQuickReplies(category);
   const src = raw && typeof raw === 'object' ? raw : {};
   const buttonsIn = Array.isArray(src.buttons) ? src.buttons : [];
-  const buttons = [1, 2, 3, 4].map((n) => {
-    const row = buttonsIn.find((b) => Number(b?.number) === n) || buttonsIn[n - 1] || {};
-    const label = String(row.label || row.title || '').trim().slice(0, 40);
-    return {
-      id: String(row.id || `opt_${n}`).slice(0, 40),
-      number: n,
-      label,
-      keywords: asKeywords(row.keywords || row.aliases),
-      reply: String(row.reply || row.text || '').trim().slice(0, 4000),
-      link: String(row.link || row.url || '').trim().slice(0, 500),
-    };
-  });
+  const mapped = buttonsIn
+    .map((row, index) => {
+      const n = index + 1;
+      const label = String(row?.label || row?.title || '').trim().slice(0, 60);
+      const reply = String(row?.reply || row?.text || '').trim().slice(0, 4000);
+      const link = String(row?.link || row?.url || '').trim().slice(0, 500);
+      const keywords = asKeywords(row?.keywords || row?.aliases);
+      if (!label && !reply && !link && !keywords.length) return null;
+      return {
+        id: String(row?.id || `opt_${n}`).slice(0, 40),
+        number: n,
+        label,
+        keywords,
+        reply,
+        link,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, MAX_SERVICES)
+    .map((row, index) => ({ ...row, number: index + 1, id: row.id || `opt_${index + 1}` }));
+
   return {
     enabled: Boolean(src.enabled),
     preset: normalizeBusinessCategory(src.preset || category),
     welcome_extra: String(src.welcome_extra || src.welcomeExtra || '').trim().slice(0, 400),
-    buttons,
+    buttons: mapped.length ? mapped : [emptyService(1)],
   };
 }
 
@@ -208,26 +220,40 @@ export function isQuickRepliesEnabled(tenant) {
   return cfg.enabled && activeQuickReplyButtons(cfg).length > 0;
 }
 
+export function formatNumberPrompt(count) {
+  const n = Number(count) || 0;
+  if (n <= 0) return 'Which service would you like? Reply with a number.';
+  const nums = Array.from({ length: n }, (_, i) => String(i + 1));
+  let list;
+  if (nums.length === 1) list = nums[0];
+  else if (nums.length === 2) list = `${nums[0]} or ${nums[1]}`;
+  else list = `${nums.slice(0, -1).join(', ')}, or ${nums[nums.length - 1]}`;
+  return `Which service would you like? Reply with *${list}*.`;
+}
+
 export function formatQuickReplyMenu(tenant, config = null) {
   const cfg = config || normalizeQuickReplies(tenant?.quick_replies, tenant?.business_category);
   const buttons = activeQuickReplyButtons(cfg);
   if (!buttons.length) return '';
-  const name = String(tenant?.business_name || 'us').trim() || 'us';
-  const extra = cfg.welcome_extra || 'Reply with a number or the option name.';
+  const extra = cfg.welcome_extra;
   return [
-    `*${name} — Quick options*`,
+    '*Our services*',
     extra,
     '',
     ...buttons.map((b) => `${b.number}) ${b.label}`),
     '',
-    'Reply *menu* anytime to see this list again.',
-  ].join('\n');
+    formatNumberPrompt(buttons.length),
+    'You can also type a service name, or reply *menu* to see this list again.',
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 export function formatQuickReplyAnswer(button) {
   if (!button) return '';
   const link = button.link ? `\n\n🔗 ${button.link}` : '';
-  return `${button.reply}${link}\n\nReply *menu* for more options.`.trim();
+  return `${button.reply}${link}\n\nReply *menu* to see all services again.`.trim();
 }
 
 export function formatWelcomeWithQuickReplies(welcome, tenant) {
@@ -236,13 +262,20 @@ export function formatWelcomeWithQuickReplies(welcome, tenant) {
   return `${welcome}\n\n${menu}`;
 }
 
-function isMenuRequest(text) {
-  const t = String(text || '')
+function normalizeChatText(text) {
+  return String(text || '')
     .toLowerCase()
     .replace(/[!?.]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return /^(menu|options|option|0|help)$/i.test(t);
+}
+
+function isGreeting(text) {
+  return /^(hi|hello|hey)$/i.test(normalizeChatText(text));
+}
+
+function isMenuRequest(text) {
+  return /^(menu|options|option|0|help|services)$/i.test(normalizeChatText(text));
 }
 
 export function matchQuickReply(input, config, { selectedId = null } = {}) {
@@ -258,22 +291,19 @@ export function matchQuickReply(input, config, { selectedId = null } = {}) {
 
   const raw = String(input || '').trim();
   if (!raw) return null;
-  if (isMenuRequest(raw)) return { type: 'menu' };
+  if (isGreeting(raw)) return { type: 'menu' };
 
   let normalized = raw.toLowerCase().replace(/\s+/g, ' ').trim();
-  for (const [emoji, digit] of [
-    ['1️⃣', '1'],
-    ['2️⃣', '2'],
-    ['3️⃣', '3'],
-    ['4️⃣', '4'],
-  ]) {
+  const emojiDigits = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+  for (let i = 0; i < emojiDigits.length; i += 1) {
+    const emoji = emojiDigits[i];
     if (normalized.startsWith(emoji)) {
-      normalized = digit + normalized.slice(emoji.length).trim();
+      normalized = String(i + 1) + normalized.slice(emoji.length).trim();
       break;
     }
   }
 
-  const num = normalized.match(/^([1-4])(?:[\).:\-\s]|$)(.*)$/);
+  const num = normalized.match(/^(\d{1,2})(?:[\).:\-\s]|$)(.*)$/);
   if (num) {
     const n = Number(num[1]);
     const rest = String(num[2] || '').trim();
@@ -296,6 +326,8 @@ export function matchQuickReply(input, config, { selectedId = null } = {}) {
       if (normalized.length >= 3 && kw.includes(normalized)) return { type: 'button', button };
     }
   }
+
+  if (isMenuRequest(raw)) return { type: 'menu' };
   return null;
 }
 

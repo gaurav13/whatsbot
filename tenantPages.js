@@ -170,18 +170,21 @@ export function tenantDashboardPage() {
       </div>
 
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">3) Quick Buttons (1–4)</h2>
-        <p class="meta">Customers reply with <strong>1, 2, 3, 4</strong> (or a keyword like “price”) and WhatsApp sends the message you write here. No flow builder needed — just edit the text.</p>
-        <label class="toggle"><input id="qrEnabled" type="checkbox" /> Show these numbered options after the welcome message</label>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">3) Services Menu</h2>
+        <p class="meta">When someone says <strong>Hi</strong>, WhatsApp sends your welcome plus a numbered list of services. They reply <strong>1, 2, 3…</strong> (or a keyword) to get that service’s details. Add as many services as you need.</p>
+        <label class="toggle"><input id="qrEnabled" type="checkbox" /> Show the services list after the welcome message</label>
         <div class="row">
           <button id="qrLoadPresetBtn" class="secondary" type="button">Use template for my category</button>
         </div>
         <p class="meta" id="qrPresetHint"></p>
         <div id="qrButtons"></div>
-        <label>Short hint under the list (optional)</label>
-        <input id="qrWelcomeExtra" placeholder="e.g. Reply with a number or type price / visit" />
         <div class="row">
-          <button id="qrSaveBtn" type="button">Save quick buttons</button>
+          <button id="qrAddBtn" class="secondary" type="button">+ Add Service</button>
+        </div>
+        <label>Short hint under the list (optional)</label>
+        <input id="qrWelcomeExtra" placeholder="Optional extra line under the service list" />
+        <div class="row">
+          <button id="qrSaveBtn" type="button">Save services</button>
         </div>
         <p class="meta" id="qrStatus"></p>
       </div>
@@ -291,15 +294,10 @@ export function tenantDashboardPage() {
         fillQuickReplies(t.quick_replies, t.business_category);
       }
 
+      const QR_MAX = 20;
+
       function defaultQrButtons() {
-        return [1, 2, 3, 4].map((n) => ({
-          id: 'opt_' + n,
-          number: n,
-          label: '',
-          keywords: [],
-          reply: '',
-          link: ''
-        }));
+        return [{ id: 'opt_1', number: 1, label: '', keywords: [], reply: '', link: '' }];
       }
 
       function fillQuickReplies(cfg, category) {
@@ -309,36 +307,54 @@ export function tenantDashboardPage() {
           : defaultQrButtons();
         document.getElementById('qrEnabled').checked = Boolean(data.enabled);
         document.getElementById('qrWelcomeExtra').value = data.welcome_extra || '';
+        renderQrServices(buttons);
+        document.getElementById('qrPresetHint').textContent =
+          'Category: ' + (category || 'general') +
+          '. “Use template” fills starter services you can edit. Use + Add Service for more. Empty name or details are skipped on WhatsApp.';
+      }
+
+      function renderQrServices(buttons) {
         const host = document.getElementById('qrButtons');
-        host.innerHTML = [1, 2, 3, 4].map((n) => {
-          const row = buttons.find((b) => Number(b.number) === n) || buttons[n - 1] || {};
+        const rows = (buttons && buttons.length ? buttons : defaultQrButtons()).slice(0, QR_MAX);
+        host.innerHTML = rows.map((row, i) => {
+          const n = i + 1;
           const kws = Array.isArray(row.keywords) ? row.keywords.join(', ') : (row.keywords || '');
+          const removeBtn = rows.length > 1
+            ? '<button type="button" class="secondary" data-qr-remove="' + i + '">Remove</button>'
+            : '';
           return '<div class="opt-card">' +
-            '<h3>Button ' + n + '</h3>' +
-            '<div class="qr-row">' +
-            '<div><label>Button label</label><input data-qr="label" data-n="' + n + '" value="' +
-            htmlEsc(row.label || '') + '" placeholder="e.g. Price &amp; Config" /></div>' +
-            '<div><label>Keywords (comma separated)</label><input data-qr="keywords" data-n="' + n +
-            '" value="' + htmlEsc(kws) + '" placeholder="price, cost, rates" /></div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+            '<h3 style="margin:0">Service ' + n + '</h3>' + removeBtn +
             '</div>' +
-            '<label>Reply message</label><textarea data-qr="reply" data-n="' + n +
-            '" style="min-height:80px" placeholder="What WhatsApp should send when they tap ' + n +
-            ' or type a keyword">' + htmlEsc(row.reply || '') + '</textarea>' +
-            '<label>Optional link</label><input data-qr="link" data-n="' + n + '" value="' +
+            '<div class="qr-row">' +
+            '<div><label>Service name</label><input data-qr="label" value="' +
+            htmlEsc(row.label || '') + '" placeholder="e.g. Price &amp; Config" /></div>' +
+            '<div><label>Keywords (comma separated)</label><input data-qr="keywords" value="' +
+            htmlEsc(kws) + '" placeholder="price, cost, rates" /></div>' +
+            '</div>' +
+            '<label>Details / reply</label><textarea data-qr="reply" style="min-height:80px" placeholder="What WhatsApp should send for this service">' +
+            htmlEsc(row.reply || '') + '</textarea>' +
+            '<label>Optional link</label><input data-qr="link" value="' +
             htmlEsc(row.link || '') + '" placeholder="https://…" />' +
             '</div>';
         }).join('');
-        document.getElementById('qrPresetHint').textContent =
-          'Category: ' + (category || 'general') +
-          '. “Use template” fills starter text you can edit. Empty reply = that number is skipped.';
+        host.querySelectorAll('[data-qr-remove]').forEach((btn) => {
+          btn.onclick = () => {
+            const next = collectQuickReplies().buttons;
+            next.splice(Number(btn.getAttribute('data-qr-remove')), 1);
+            renderQrServices(next.length ? next : defaultQrButtons());
+          };
+        });
       }
 
       function collectQuickReplies() {
-        const buttons = [1, 2, 3, 4].map((n) => {
-          const label = document.querySelector('[data-qr="label"][data-n="' + n + '"]')?.value || '';
-          const keywords = document.querySelector('[data-qr="keywords"][data-n="' + n + '"]')?.value || '';
-          const reply = document.querySelector('[data-qr="reply"][data-n="' + n + '"]')?.value || '';
-          const link = document.querySelector('[data-qr="link"][data-n="' + n + '"]')?.value || '';
+        const cards = [...document.querySelectorAll('#qrButtons .opt-card')];
+        const buttons = (cards.length ? cards : []).map((card, i) => {
+          const n = i + 1;
+          const label = card.querySelector('[data-qr="label"]')?.value || '';
+          const keywords = card.querySelector('[data-qr="keywords"]')?.value || '';
+          const reply = card.querySelector('[data-qr="reply"]')?.value || '';
+          const link = card.querySelector('[data-qr="link"]')?.value || '';
           return {
             id: 'opt_' + n,
             number: n,
@@ -351,7 +367,7 @@ export function tenantDashboardPage() {
         return {
           enabled: document.getElementById('qrEnabled').checked,
           welcome_extra: document.getElementById('qrWelcomeExtra').value.trim(),
-          buttons
+          buttons: buttons.length ? buttons : defaultQrButtons()
         };
       }
 
@@ -375,6 +391,16 @@ export function tenantDashboardPage() {
         document.getElementById('qrStatus').className = 'meta ok';
       };
 
+      document.getElementById('qrAddBtn').onclick = () => {
+        const next = collectQuickReplies().buttons;
+        if (next.length >= QR_MAX) {
+          document.getElementById('qrStatus').textContent = 'You can add up to ' + QR_MAX + ' services.';
+          return;
+        }
+        next.push({ id: 'opt_' + (next.length + 1), number: next.length + 1, label: '', keywords: [], reply: '', link: '' });
+        renderQrServices(next);
+      };
+
       document.getElementById('qrSaveBtn').onclick = async () => {
         const status = document.getElementById('qrStatus');
         status.textContent = 'Saving…';
@@ -384,7 +410,7 @@ export function tenantDashboardPage() {
           body: JSON.stringify({ quick_replies: collectQuickReplies() })
         });
         const data = await res.json();
-        status.textContent = res.ok ? 'Quick buttons saved. Preview below will use them.' : (data.error || 'Save failed');
+        status.textContent = res.ok ? 'Services saved. Preview below will use them.' : (data.error || 'Save failed');
         status.className = 'meta ' + (res.ok ? 'ok' : '');
         if (res.ok) loadWelcomePreview();
       };
@@ -525,7 +551,7 @@ export function tenantDashboardPage() {
           document.getElementById('previewPhoneName').textContent =
             (data.profileLabel || 'Your assistant') + ' · WhatsApp';
           document.getElementById('previewHint').textContent = data.menuOptions && data.menuOptions.length
-            ? 'Welcome includes your numbered buttons. Tap a chip or type 1 / 2 / price to see that reply.'
+            ? 'Welcome includes your services list. Tap a chip, or type Hi / 1 / 2 / a keyword to preview that reply.'
             : data.customKnowledge
               ? 'Answers use your saved knowledge base — the same content WhatsApp will send.'
               : 'No custom knowledge yet, so this preview uses the default industry template. Save a profile in step 2 to see your own replies.';
@@ -539,7 +565,7 @@ export function tenantDashboardPage() {
                 '<button class="chip" type="button" data-q="' + previewEsc(o.id || o.title) + '">' +
                 previewEsc(o.title) + '</button>'
               ).join('')
-            : '<span class="meta">Save Quick Buttons (step 3) to show 1–4 chips here, or type a question below.</span>';
+            : '<span class="meta">Save Services (step 3) to show numbered chips here, or type a question below.</span>';
           chips.querySelectorAll('.chip').forEach((btn) => {
             btn.onclick = () => {
               document.getElementById('previewQuestion').value = btn.dataset.q;
