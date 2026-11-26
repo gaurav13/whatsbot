@@ -222,12 +222,29 @@ export async function sendText(instanceName, number, text) {
   });
 }
 
-export async function sendPresence(instanceName, number, presence = 'composing') {
-  return request('post', `/chat/sendPresence/${encodeURIComponent(instanceName)}`, {
-    number: String(number).replace(/\D/g, ''),
-    delay: 0,
+export async function sendPresence(instanceName, number, presence = 'composing', delayMs = 1200) {
+  const digits = String(number).replace(/\D/g, '');
+  const delay = Math.max(0, Number(delayMs) || 0);
+  const payload = {
+    number: digits,
+    delay,
     presence,
-  });
+    options: {
+      delay,
+      presence,
+      number: digits,
+    },
+  };
+  try {
+    return await request('post', `/chat/sendPresence/${encodeURIComponent(instanceName)}`, payload);
+  } catch {
+    // Older Evolution builds only accept the flat body.
+    return request('post', `/chat/sendPresence/${encodeURIComponent(instanceName)}`, {
+      number: digits,
+      delay,
+      presence,
+    });
+  }
 }
 
 function mediaFromContentPart(part) {
@@ -327,7 +344,12 @@ export function getEvolutionSock(tenantId) {
     async sendPresenceUpdate(type, jid) {
       const presence = type === 'composing' ? 'composing' : 'paused';
       try {
-        await sendPresence(instanceNameForTenant(id), jidToNumber(jid), presence);
+        await sendPresence(
+          instanceNameForTenant(id),
+          jidToNumber(jid),
+          presence,
+          presence === 'composing' ? 1200 : 0
+        );
       } catch {
         // presence is best-effort
       }

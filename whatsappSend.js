@@ -75,19 +75,20 @@ export function wrapSocketSend(sock) {
 }
 
 export async function withComposing(sock, jid, sendFn) {
+  const typingMs = typingDelayMs();
   try {
     if (sock?.__evolution || (isEvolutionEnabled() && sock?.tenantId)) {
       const id = sock.tenantId;
-      await sendPresence(instanceNameForTenant(id), jidToNumber(jid), 'composing');
+      await sendPresence(instanceNameForTenant(id), jidToNumber(jid), 'composing', typingMs);
     } else {
       await sock.presenceSubscribe(jid);
       await sock.sendPresenceUpdate('composing', jid);
     }
   } catch {
-    // presence is best-effort
+    // Presence is best-effort — never block the actual reply.
   }
 
-  await sleep(typingDelayMs());
+  await sleep(typingMs);
 
   try {
     return await sendFn();

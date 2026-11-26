@@ -6,11 +6,13 @@ import {
 } from './demoProfiles.js';
 import { generateAiReply } from './aiRouter.js';
 import {
-  isQuickRepliesEnabled,
-  formatWelcomeWithQuickReplies,
+  usesTenantWelcomeMenu,
+  formatCompactWelcome,
   formatQuickReplyAnswer,
   matchQuickReply,
   quickReplyMenuOptions,
+  compactBusinessSummary,
+  SCHEDULE_MEETING_PROMPT,
 } from './quickReplies.js';
 
 const DESC_LIMIT = 8000;
@@ -25,11 +27,9 @@ export function hasTenantKnowledge(tenant) {
 
 export function tenantWelcomeMessage(tenant) {
   const name = String(tenant?.business_name || 'us').trim() || 'us';
-  const desc = String(tenant?.business_description || '').trim().slice(0, 500);
-  if (desc) {
-    return `Welcome to *${name}*!\n\n${desc}\n\nHow can I help you today?`;
-  }
-  return `Welcome to *${name}*! How can I help you today?`;
+  const summary = compactBusinessSummary(tenant, 20);
+  if (summary) return `👋 Welcome to *${name}*!\n${summary}`;
+  return `👋 Welcome to *${name}*!`;
 }
 
 function tenantProfileId(tenant) {
@@ -89,11 +89,11 @@ export async function buildTenantSystemInstruction(tenant) {
 export async function previewTenantChat(tenant, question = '') {
   const profileId = tenantProfileId(tenant);
   const custom = hasTenantKnowledge(tenant);
-  const qrOn = isQuickRepliesEnabled(tenant);
+  const qrOn = usesTenantWelcomeMenu(tenant);
   let welcome = tenantWelcomeMessage(tenant);
   let menuOptions = [];
   if (qrOn) {
-    welcome = formatWelcomeWithQuickReplies(welcome, tenant);
+    welcome = formatCompactWelcome(tenant);
     menuOptions = quickReplyMenuOptions(tenant);
   } else if (!custom) {
     const preview = await getDemoWelcomePreview(profileId);
@@ -126,12 +126,22 @@ export async function previewTenantChat(tenant, question = '') {
   }
 
   if (qrOn) {
-    const hit = matchQuickReply(q, tenant.quick_replies);
+    const hit = matchQuickReply(q, tenant.quick_replies, { tenant });
     if (hit?.type === 'menu') {
       return {
         welcome,
-        reply: formatWelcomeWithQuickReplies(tenantWelcomeMessage(tenant), tenant),
+        reply: formatCompactWelcome(tenant),
         mode: 'quick-menu',
+        customKnowledge: custom,
+        menuOptions,
+        profileLabel: tenant?.business_name || 'Your business',
+      };
+    }
+    if (hit?.type === 'meeting') {
+      return {
+        welcome,
+        reply: SCHEDULE_MEETING_PROMPT,
+        mode: 'schedule-meeting',
         customKnowledge: custom,
         menuOptions,
         profileLabel: tenant?.business_name || 'Your business',

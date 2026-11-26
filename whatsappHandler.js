@@ -47,10 +47,11 @@ import {
   tenantWelcomeMessage,
 } from './tenantPrompt.js';
 import {
-  isQuickRepliesEnabled,
-  formatWelcomeWithQuickReplies,
+  usesTenantWelcomeMenu,
+  formatCompactWelcome,
   formatQuickReplyAnswer,
   matchQuickReply,
+  SCHEDULE_MEETING_PROMPT,
 } from './quickReplies.js';
 import {
   sendWithTyping,
@@ -59,7 +60,12 @@ import {
   wrapSocketSend,
   isBotOriginated,
 } from './whatsappSend.js';
-import { maybeCaptureContactFromMessage } from './leadCapture.js';
+import {
+  maybeCaptureContactFromMessage,
+  isScheduleMeetingIntake,
+  startScheduleMeetingIntake,
+  handleScheduleMeetingReply,
+} from './leadCapture.js';
 import { getActiveDemoProfile, getPlatformWhatsAppDemoId } from './demoProfiles.js';
 
 const PORTFOLIO_TRIGGER =
@@ -235,6 +241,7 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       !msg.key.fromMe &&
       !startResume &&
       !stopPause &&
+      !isScheduleMeetingIntake(chatJid) &&
       !allowInboundMessage(chatJid)
     ) {
       console.log(`⏳ Rate-limited ${phoneFromJid(chatJid)}`);
@@ -364,7 +371,7 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
         (!platformDemoId && liveTenant?.business_type === 'real_estate');
       const platformFilter = Boolean(liveTenant?.is_platform);
       const customKb = hasTenantKnowledge(liveTenant) && !platformDemoId;
-      const qrEnabled = isQuickRepliesEnabled(liveTenant);
+      const tenantMenu = usesTenantWelcomeMenu(liveTenant);
 
       if (
         platformFilter &&
@@ -382,12 +389,8 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       try {
         if (!isTracked) {
           markTracked(senderJid);
-          if (qrEnabled) {
-            await sendWithTyping(
-              sock,
-              senderJid,
-              formatWelcomeWithQuickReplies(tenantWelcomeMessage(liveTenant), liveTenant)
-            );
+          if (tenantMenu) {
+            await sendWithTyping(sock, senderJid, formatCompactWelcome(liveTenant));
             await recordHandledTurn(liveTenant, senderJid);
             return;
           }
@@ -417,14 +420,34 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
           return;
         }
 
-        if (qrEnabled) {
-          const hit = matchQuickReply(messageText, liveTenant.quick_replies, { selectedId });
+        if (tenantMenu && isScheduleMeetingIntake(senderJid)) {
+          const result = await handleScheduleMeetingReply({
+            tenant: liveTenant,
+            sock,
+            jid: senderJid,
+            text: messageText,
+            sendWithTyping,
+          });
+          if (result?.cancelled) {
+            await sendWithTyping(sock, senderJid, formatCompactWelcome(liveTenant));
+          }
+          await recordHandledTurn(liveTenant, senderJid);
+          return;
+        }
+
+        if (tenantMenu) {
+          const hit = matchQuickReply(messageText, liveTenant.quick_replies, {
+            selectedId,
+            tenant: liveTenant,
+          });
           if (hit?.type === 'menu') {
-            await sendWithTyping(
-              sock,
-              senderJid,
-              formatWelcomeWithQuickReplies(tenantWelcomeMessage(liveTenant), liveTenant)
-            );
+            await sendWithTyping(sock, senderJid, formatCompactWelcome(liveTenant));
+            await recordHandledTurn(liveTenant, senderJid);
+            return;
+          }
+          if (hit?.type === 'meeting') {
+            startScheduleMeetingIntake(senderJid);
+            await sendWithTyping(sock, senderJid, SCHEDULE_MEETING_PROMPT);
             await recordHandledTurn(liveTenant, senderJid);
             return;
           }

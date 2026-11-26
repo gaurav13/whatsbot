@@ -3,6 +3,8 @@ import {
   findRecentTenantLead,
   phoneFromJid,
 } from './db.js';
+import { setLeadIntake, getLeadIntake, clearLeadIntake } from './userSessions.js';
+import { SCHEDULE_MEETING_PROMPT } from './quickReplies.js';
 
 export function parseContactDetails(text) {
   const raw = String(text || '').trim();
@@ -208,4 +210,78 @@ export function leadsToCsv(leads = []) {
 function csvCell(value) {
   const text = value == null ? '' : String(value);
   return `"${text.replace(/"/g, '""')}"`;
+}
+
+export function isScheduleMeetingIntake(jid) {
+  return getLeadIntake(jid)?.type === 'schedule_meeting';
+}
+
+export function startScheduleMeetingIntake(jid) {
+  setLeadIntake(jid, {
+    type: 'schedule_meeting',
+    step: 'name_time',
+    startedAt: new Date().toISOString(),
+  });
+  return SCHEDULE_MEETING_PROMPT;
+}
+
+export function parseMeetingNameAndTime(text) {
+  const raw = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!raw || raw.length < 3) return { name: '', timing: '', raw };
+
+  const parts = raw.split(/[,|\n]/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    return { name: parts[0], timing: parts.slice(1).join(', '), raw };
+  }
+
+  const split = raw.match(/^(.{2,60}?)\s+(?:on|at|for)\s+(.+)$/i);
+  if (split) return { name: split[1].trim(), timing: split[2].trim(), raw };
+
+  const timed = raw.match(
+    /^(.{2,40}?)\s+((?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d).+)$/i
+  );
+  if (timed) return { name: timed[1].trim(), timing: timed[2].trim(), raw };
+
+  return { name: '', timing: '', raw };
+}
+
+export async function handleScheduleMeetingReply({ tenant, sock, jid, text, sendWithTyping }) {
+  const reply = String(text || '').trim();
+  if (/^(menu|cancel|stop|back|hi|hello|hey)$/i.test(reply)) {
+    clearLeadIntake(jid);
+    return { cancelled: true };
+  }
+
+  const parsed = parseMeetingNameAndTime(reply);
+  if (!parsed.name || parsed.name.length < 2 || !parsed.timing || parsed.timing.length < 2) {
+    await sendWithTyping(
+      sock,
+      jid,
+      'I still need both details.\n\nPlease send your *Name* and *Preferred Date/Time*.\nExample: *Amit, Friday 3pm*'
+    );
+    return { pending: true };
+  }
+
+  const lead = await captureLead({
+    tenant,
+    sock,
+    customerJid: jid,
+    customerName: parsed.name,
+    customerPhone: phoneFromJid(jid),
+    details: {
+      preferredTime: parsed.timing,
+      message: parsed.raw,
+      source: 'schedule_meeting',
+    },
+    source: 'schedule_meeting',
+  });
+  clearLeadIntake(jid);
+
+  const biz = tenant?.business_name || 'our team';
+  await sendWithTyping(
+    sock,
+    jid,
+    `Thanks *${parsed.name}*! We’ve noted your meeting request for *${parsed.timing}*.\n\n${biz} will confirm shortly. Reply *menu* anytime to see services again.`
+  );
+  return { ok: true, lead };
 }

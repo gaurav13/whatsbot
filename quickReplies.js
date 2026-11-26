@@ -214,36 +214,85 @@ export function activeQuickReplyButtons(config) {
   return (config?.buttons || []).filter((b) => b.label && b.reply);
 }
 
+export const SCHEDULE_MEETING_ID = 'schedule_meeting';
+export const SCHEDULE_MEETING_LABEL = '📅 *Schedule a Meeting*';
+export const SCHEDULE_MEETING_PROMPT =
+  'Please share your *Name* and *Preferred Date/Time* to schedule your meeting.\n\nExample: *Priya, tomorrow 4pm*';
+
+export function usesTenantWelcomeMenu(tenant) {
+  return Boolean(tenant && !tenant.is_platform);
+}
+
 export function isQuickRepliesEnabled(tenant) {
-  if (!tenant || tenant.is_platform) return false;
+  if (!usesTenantWelcomeMenu(tenant)) return false;
   const cfg = normalizeQuickReplies(tenant.quick_replies, tenant.business_category);
   return cfg.enabled && activeQuickReplyButtons(cfg).length > 0;
 }
 
+export function meetingMenuEntry(number) {
+  return {
+    id: SCHEDULE_MEETING_ID,
+    number,
+    label: 'Schedule a Meeting',
+    display: `${number}) ${SCHEDULE_MEETING_LABEL}`,
+    keywords: [
+      'schedule a meeting',
+      'schedule meeting',
+      'book a meeting',
+      'book meeting',
+      'book a call',
+      'meeting',
+      'appointment',
+    ],
+    isMeeting: true,
+  };
+}
+
+export function tenantMenuEntries(tenant) {
+  const cfg = normalizeQuickReplies(tenant?.quick_replies, tenant?.business_category);
+  const services = activeQuickReplyButtons(cfg);
+  const numbered = services.map((b, i) => ({
+    ...b,
+    number: i + 1,
+    isMeeting: false,
+    display: `${i + 1}) ${b.label}`,
+  }));
+  const meeting = meetingMenuEntry(numbered.length + 1);
+  return [...numbered, meeting];
+}
+
+export function compactBusinessSummary(tenant, maxWords = 20) {
+  const words = String(tenant?.business_description || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+  if (!words.length) return '';
+  const sliced = words.slice(0, maxWords);
+  return sliced.join(' ') + (words.length > maxWords ? '…' : '');
+}
+
 export function formatNumberPrompt(count) {
   const n = Number(count) || 0;
-  if (n <= 0) return 'Which service would you like? Reply with a number.';
+  if (n <= 0) return 'Reply with a number to choose an option.';
   const nums = Array.from({ length: n }, (_, i) => String(i + 1));
   let list;
   if (nums.length === 1) list = nums[0];
   else if (nums.length === 2) list = `${nums[0]} or ${nums[1]}`;
   else list = `${nums.slice(0, -1).join(', ')}, or ${nums[nums.length - 1]}`;
-  return `Which service would you like? Reply with *${list}*.`;
+  return `Reply with *${list}* to get details or book a meeting.`;
 }
 
 export function formatQuickReplyMenu(tenant, config = null) {
-  const cfg = config || normalizeQuickReplies(tenant?.quick_replies, tenant?.business_category);
-  const buttons = activeQuickReplyButtons(cfg);
-  if (!buttons.length) return '';
-  const extra = cfg.welcome_extra;
+  const entries = tenantMenuEntries(tenant);
+  const extra = normalizeQuickReplies(tenant?.quick_replies || config, tenant?.business_category)
+    .welcome_extra;
   return [
-    '*Our services*',
     extra,
     '',
-    ...buttons.map((b) => `${b.number}) ${b.label}`),
+    ...entries.map((e) => e.display || `${e.number}) ${e.label}`),
     '',
-    formatNumberPrompt(buttons.length),
-    'You can also type a service name, or reply *menu* to see this list again.',
+    formatNumberPrompt(entries.length),
   ]
     .filter((line) => line !== '')
     .join('\n')
@@ -252,14 +301,22 @@ export function formatQuickReplyMenu(tenant, config = null) {
 
 export function formatQuickReplyAnswer(button) {
   if (!button) return '';
+  if (button.isMeeting) return SCHEDULE_MEETING_PROMPT;
   const link = button.link ? `\n\n🔗 ${button.link}` : '';
   return `${button.reply}${link}\n\nReply *menu* to see all services again.`.trim();
 }
 
-export function formatWelcomeWithQuickReplies(welcome, tenant) {
-  const menu = formatQuickReplyMenu(tenant);
-  if (!menu) return welcome;
-  return `${welcome}\n\n${menu}`;
+export function formatCompactWelcome(tenant) {
+  const name = String(tenant?.business_name || 'us').trim() || 'us';
+  const summary = compactBusinessSummary(tenant, 20);
+  const intro = summary
+    ? `👋 Welcome to *${name}*!\n${summary}`
+    : `👋 Welcome to *${name}*!`;
+  return `${intro}\n\n${formatQuickReplyMenu(tenant)}`;
+}
+
+export function formatWelcomeWithQuickReplies(_welcome, tenant) {
+  return formatCompactWelcome(tenant);
 }
 
 function normalizeChatText(text) {
@@ -278,15 +335,21 @@ function isMenuRequest(text) {
   return /^(menu|options|option|0|help|services)$/i.test(normalizeChatText(text));
 }
 
-export function matchQuickReply(input, config, { selectedId = null } = {}) {
-  const cfg = normalizeQuickReplies(config);
-  const buttons = activeQuickReplyButtons(cfg);
-  if (!buttons.length) return null;
+export function matchQuickReply(input, config, { selectedId = null, tenant = null } = {}) {
+  const entries = tenant
+    ? tenantMenuEntries(tenant)
+    : [
+        ...activeQuickReplyButtons(normalizeQuickReplies(config)),
+        meetingMenuEntry(activeQuickReplyButtons(normalizeQuickReplies(config)).length + 1),
+      ];
+  if (!entries.length) return null;
 
   const id = String(selectedId || '').trim();
   if (id) {
-    const byId = buttons.find((b) => b.id === id || `opt_${b.number}` === id);
-    if (byId) return { type: 'button', button: byId };
+    const byId = entries.find(
+      (b) => b.id === id || `opt_${b.number}` === id || id === SCHEDULE_MEETING_ID
+    );
+    if (byId) return { type: byId.isMeeting ? 'meeting' : 'button', button: byId };
   }
 
   const raw = String(input || '').trim();
@@ -307,23 +370,33 @@ export function matchQuickReply(input, config, { selectedId = null } = {}) {
   if (num) {
     const n = Number(num[1]);
     const rest = String(num[2] || '').trim();
-    const button = buttons.find((b) => b.number === n);
-    if (button && (!rest || rest.length < 24)) return { type: 'button', button };
+    const button = entries.find((b) => b.number === n);
+    if (button && (!rest || rest.length < 24)) {
+      return { type: button.isMeeting ? 'meeting' : 'button', button };
+    }
   }
 
-  for (const button of buttons) {
-    const label = button.label.toLowerCase();
+  for (const button of entries) {
+    const label = String(button.label || '')
+      .replace(/📅/g, '')
+      .replace(/\*/g, '')
+      .toLowerCase()
+      .trim();
     if (label && (normalized === label || normalized.includes(label))) {
-      return { type: 'button', button };
+      return { type: button.isMeeting ? 'meeting' : 'button', button };
     }
-    for (const kw of button.keywords) {
+    for (const kw of button.keywords || []) {
       if (!kw) continue;
       if (kw.length <= 2) {
-        if (normalized === kw) return { type: 'button', button };
+        if (normalized === kw) return { type: button.isMeeting ? 'meeting' : 'button', button };
         continue;
       }
-      if (normalized === kw || normalized.includes(kw)) return { type: 'button', button };
-      if (normalized.length >= 3 && kw.includes(normalized)) return { type: 'button', button };
+      if (normalized === kw || normalized.includes(kw)) {
+        return { type: button.isMeeting ? 'meeting' : 'button', button };
+      }
+      if (normalized.length >= 3 && kw.includes(normalized)) {
+        return { type: button.isMeeting ? 'meeting' : 'button', button };
+      }
     }
   }
 
@@ -332,11 +405,10 @@ export function matchQuickReply(input, config, { selectedId = null } = {}) {
 }
 
 export function quickReplyMenuOptions(tenant) {
-  const cfg = normalizeQuickReplies(tenant?.quick_replies, tenant?.business_category);
-  return activeQuickReplyButtons(cfg).map((b) => ({
+  return tenantMenuEntries(tenant).map((b) => ({
     index: b.number,
     id: String(b.number),
-    title: `${b.number} ${b.label}`,
+    title: `${b.number} ${b.label.replace(/\*/g, '')}`,
     description: b.label,
   }));
 }
