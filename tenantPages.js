@@ -37,6 +37,12 @@ const shell = (title, body) => `<!doctype html>
     .qr { width:280px; height:280px; background:#0e1620; border-radius:12px; display:grid; place-items:center; overflow:hidden; }
     .qr img { width:100%; height:100%; object-fit:contain; }
     .meta { color:var(--muted); font-size:.9rem; }
+    .banner { padding:12px 14px; border-radius:12px; margin:0 0 12px; font-size:.95rem; line-height:1.45; }
+    .banner.warn { background:#3a3018; color:#fbbf24; }
+    .banner.ok { background:#163226; color:#86efac; }
+    .pill { display:inline-block; margin-left:8px; padding:3px 10px; border-radius:999px; font-size:.75rem; font-weight:700; vertical-align:middle; }
+    .pill.warn { background:#3a3018; color:#fbbf24; }
+    .pill.ok { background:#163226; color:#86efac; }
     table { width:100%; border-collapse:collapse; font-size:.9rem; }
     th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
     th { color:var(--muted); font-weight:600; }
@@ -55,6 +61,21 @@ const shell = (title, body) => `<!doctype html>
     .toggle input { width:auto; }
     .opt-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:#0e1620; }
     .opt-card h3 { margin:0 0 8px; font-size:.95rem; color:#9fd4ff; }
+    .pick-list { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; }
+    .pick-item { display:flex; gap:10px; align-items:flex-start; padding:8px 2px; border-bottom:1px solid #223344; font-size:.9rem; }
+    .pick-item:last-child { border-bottom:0; }
+    .pick-item input { width:auto; margin-top:3px; }
+    .pick-item .sub { margin:2px 0 0; font-size:.8rem; }
+    .sel-item { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); font-size:.92rem; }
+    .sel-item button { padding:6px 10px; font-size:.8rem; background:#3a2430; }
+    .bulk-stats { display:flex; flex-wrap:wrap; gap:10px; margin:10px 0; }
+    .bulk-stat { background:#0e1620; border:1px solid var(--line); border-radius:10px; padding:8px 12px; min-width:90px; }
+    .bulk-stat strong { display:block; font-size:1.1rem; }
+    .log-list { max-height:220px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; font-size:.85rem; }
+    .log-ok { color:var(--ok); }
+    .log-err { color:var(--danger); }
+    details.hist { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#0e1620; }
+    details.hist summary { cursor:pointer; font-weight:650; }
   </style>
 </head>
 <body>${body}</body>
@@ -85,7 +106,7 @@ export function tenantRegisterPage(errorMessage = '') {
     'Register — WBOT',
     `<div class="wrap narrow"><div class="card">
       <h1>Create your workspace</h1>
-      <p class="sub">Each business gets an isolated WhatsApp session and token quota.</p>
+      <p class="sub">Each business gets an isolated workspace. You can sign in and set up your bot immediately; WhatsApp QR linking stays pending until an administrator activates it.</p>
       ${error}
       <form method="post" action="/register">
         <label>Business name</label>
@@ -117,7 +138,7 @@ export function tenantDashboardPage() {
     'Dashboard — WBOT',
     `<div class="wrap">
       <div class="nav"><a href="/dashboard">Dashboard</a><a href="/logout">Logout</a></div>
-      <h1 id="biz">Your workspace</h1>
+      <h1><span id="biz">Your workspace</span> <span class="pill warn" id="waAccessPill">Checking…</span></h1>
       <p class="sub" id="meta">Loading…</p>
 
       <div class="card">
@@ -208,16 +229,80 @@ export function tenantDashboardPage() {
 
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">5) Link WhatsApp</h2>
+        <div class="banner warn" id="waPendingBanner" hidden>Your WhatsApp QR / connection is pending admin activation. You can use the dashboard, but scanning a QR is blocked until an administrator activates this workspace.</div>
         <p class="meta" id="waStatus">Checking connection…</p>
         <div class="qr" id="qrBox">QR appears here after you start a session</div>
-        <div class="row">
+        <div class="row" id="waActions">
           <button id="startBtn" type="button">Start / refresh QR</button>
           <button id="logoutWaBtn" class="secondary" type="button">Reset session &amp; new QR</button>
         </div>
       </div>
 
+      <div class="card" id="bulkCard" hidden>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">6) Bulk Messaging</h2>
+        <p class="meta">Pick recipients, write a message, then send slowly with pauses so WhatsApp is less likely to flag the number. Max 100 recipients per campaign.</p>
+
+        <div class="opt-card">
+          <h3>Upload CSV</h3>
+          <p class="meta">Use a <code>phone</code> column (optional <code>name</code>). Extra columns are ignored.</p>
+          <input id="bulkCsvFile" type="file" accept=".csv,text/csv" />
+          <p class="meta" id="bulkCsvStatus"></p>
+        </div>
+
+        <div class="opt-card">
+          <h3>Saved chats &amp; leads</h3>
+          <p class="meta" id="bulkContactsMeta">Loading saved numbers…</p>
+          <div class="row" style="margin-top:0">
+            <button id="bulkSelectAllBtn" class="secondary" type="button">Select all</button>
+            <button id="bulkClearSavedBtn" class="secondary" type="button">Clear</button>
+            <button id="bulkRefreshContactsBtn" class="secondary" type="button">Refresh</button>
+          </div>
+          <div class="pick-list" id="bulkContactsList" style="margin-top:10px"></div>
+        </div>
+
+        <div class="opt-card">
+          <h3>Paste numbers</h3>
+          <textarea id="bulkPaste" placeholder="9876543210, 919876543210&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
+          <div class="row">
+            <button id="bulkPasteBtn" class="secondary" type="button">Add pasted numbers</button>
+          </div>
+          <p class="meta" id="bulkPasteStatus"></p>
+        </div>
+
+        <div class="opt-card">
+          <h3>Selected recipients <span class="pill ok" id="bulkSelectedCount">0</span></h3>
+          <p class="meta" id="bulkSelectedEmpty">No numbers selected yet.</p>
+          <div id="bulkSelectedList"></div>
+        </div>
+
+        <div class="opt-card">
+          <h3>Message</h3>
+          <p class="meta">Use <code>{name}</code> to insert the contact name. If a number has no name, that placeholder is removed cleanly.</p>
+          <textarea id="bulkMessage" placeholder="Hi {name}, this is a quick update from our team." style="min-height:110px"></textarea>
+          <div class="row">
+            <button id="bulkSendBtn" type="button">Send Bulk Messages</button>
+            <button id="bulkStopBtn" class="secondary" type="button" hidden>Stop Sending</button>
+          </div>
+          <p class="meta" id="bulkSendHint">Sends wait 5–12 seconds between numbers, then pause 45–60 seconds after every 15 messages.</p>
+          <p class="meta" id="bulkSendStatus"></p>
+          <div class="bulk-stats" id="bulkStats" hidden>
+            <div class="bulk-stat">Total <strong id="bulkStatTotal">0</strong></div>
+            <div class="bulk-stat">Sent <strong id="bulkStatSent">0</strong></div>
+            <div class="bulk-stat">Failed <strong id="bulkStatFailed">0</strong></div>
+            <div class="bulk-stat">Remaining <strong id="bulkStatRemain">0</strong></div>
+          </div>
+          <div class="log-list" id="bulkResultLog" hidden></div>
+        </div>
+
+        <div class="opt-card">
+          <h3>Campaign history</h3>
+          <p class="meta" id="bulkHistoryMeta">Past campaigns are saved even if you refresh or restart the server.</p>
+          <div id="bulkHistoryList"></div>
+        </div>
+      </div>
+
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">6) Leads</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">7) Leads</h2>
         <p class="meta">Captured when a visitor finishes a booking flow or shares a name and phone number.</p>
         <div class="row">
           <button id="refreshLeadsBtn" class="secondary" type="button">Refresh</button>
@@ -284,7 +369,21 @@ export function tenantDashboardPage() {
           'Messages used: ' + (t.messages_used || 0) + ' / ' + (t.message_quota || 0) +
           ' · Platform tokens: ' + t.tokens_used + ' / ' + t.token_quota +
           (t.plan_expires_at ? ' · Plan expires ' + new Date(t.plan_expires_at).toLocaleDateString() : '') +
-          (t.is_active === false ? ' · Account inactive' : '');
+          (t.is_active === false ? ' · Account inactive' : '') +
+          (t.whatsapp_enabled ? ' · WhatsApp: activated' : ' · WhatsApp: pending admin activation');
+        const pill = document.getElementById('waAccessPill');
+        const pending = t.whatsapp_enabled !== true && !t.is_platform;
+        pill.textContent = pending ? 'WhatsApp pending activation' : 'WhatsApp activated';
+        pill.className = 'pill ' + (pending ? 'warn' : 'ok');
+        const banner = document.getElementById('waPendingBanner');
+        const actions = document.getElementById('waActions');
+        if (pending) {
+          banner.hidden = false;
+          actions.hidden = true;
+        } else {
+          banner.hidden = true;
+          actions.hidden = false;
+        }
         document.getElementById('businessDescription').value = t.business_description || '';
         document.getElementById('knowledgeText').value = t.knowledge_text || '';
         document.getElementById('knowledgeFileMeta').textContent = t.knowledge_file_path
@@ -292,6 +391,14 @@ export function tenantDashboardPage() {
           : 'No file uploaded yet';
         document.getElementById('alertPhone').value = t.alert_phone || '';
         fillQuickReplies(t.quick_replies, t.business_category);
+        const bulkCard = document.getElementById('bulkCard');
+        if (t.bulk_enabled === true) {
+          bulkCard.hidden = false;
+          setupBulkUi();
+          loadBulkContacts();
+        } else {
+          bulkCard.hidden = true;
+        }
       }
 
       const QR_MAX = 20;
@@ -423,6 +530,7 @@ export function tenantDashboardPage() {
         const res = await fetch('/api/tenant/qr.json');
         if (res.status === 401) return;
         const data = await res.json();
+        const pending = Boolean(data.pendingActivation) || data.connectionStatus === 'pending_activation';
         const connected = Boolean(data.connected) || data.connectionStatus === 'connected';
         const scanning = Boolean(data.scanning) || Boolean(data.qrDataUrl);
         const label = data.displayStatus || (connected ? 'Connected' : scanning ? 'Scanning QR' : (data.connectionStatus || 'unknown'));
@@ -430,6 +538,16 @@ export function tenantDashboardPage() {
         statusEl.textContent = 'Status: ' + label;
         statusEl.className = 'meta' + (connected ? ' ok' : '');
         const box = document.getElementById('qrBox');
+        const banner = document.getElementById('waPendingBanner');
+        const actions = document.getElementById('waActions');
+        if (pending) {
+          banner.hidden = false;
+          actions.hidden = true;
+          box.textContent = 'Waiting for admin activation';
+          return;
+        }
+        banner.hidden = true;
+        actions.hidden = false;
         if (connected) box.textContent = 'Connected';
         else if (data.qrDataUrl) box.innerHTML = '<img alt="WhatsApp QR" src="' + data.qrDataUrl + '" />';
         else if (['connecting', 'starting', 'reconnecting'].includes(data.connectionStatus))
@@ -482,7 +600,13 @@ export function tenantDashboardPage() {
       };
 
       document.getElementById('startBtn').onclick = async () => {
-        await fetch('/api/tenant/whatsapp/start', { method: 'POST' });
+        const res = await fetch('/api/tenant/whatsapp/start', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          document.getElementById('waStatus').textContent = data.error || 'QR is pending admin activation.';
+          document.getElementById('qrBox').textContent = 'Waiting for admin activation';
+          return;
+        }
         pollQr();
       };
       document.getElementById('logoutWaBtn').onclick = async () => {
@@ -615,6 +739,319 @@ export function tenantDashboardPage() {
           btn.disabled = false;
         }
       };
+
+      const bulkSelected = new Map();
+      let bulkContacts = [];
+      let bulkUiReady = false;
+
+      function bulkLabel(item) {
+        return (item.name ? item.name + ' · ' : '') + item.phone;
+      }
+
+      function renderBulkSelected() {
+        const list = document.getElementById('bulkSelectedList');
+        const empty = document.getElementById('bulkSelectedEmpty');
+        const count = document.getElementById('bulkSelectedCount');
+        count.textContent = String(bulkSelected.size);
+        if (!bulkSelected.size) {
+          empty.hidden = false;
+          list.innerHTML = '';
+          return;
+        }
+        empty.hidden = true;
+        list.innerHTML = [...bulkSelected.values()].map((item) =>
+          '<div class="sel-item" data-phone="' + htmlEsc(item.phone) + '">' +
+            '<div>' + htmlEsc(bulkLabel(item)) +
+            '<div class="meta">' + htmlEsc(item.source || 'selected') + '</div></div>' +
+            '<button type="button" data-remove="' + htmlEsc(item.phone) + '">Remove</button>' +
+          '</div>'
+        ).join('');
+        list.querySelectorAll('[data-remove]').forEach((btn) => {
+          btn.onclick = () => {
+            bulkSelected.delete(btn.getAttribute('data-remove'));
+            renderBulkSelected();
+            renderBulkContacts();
+          };
+        });
+      }
+
+      function addBulkRecipients(items, source) {
+        for (const item of items || []) {
+          if (!item || !item.phone) continue;
+          const prev = bulkSelected.get(item.phone);
+          bulkSelected.set(item.phone, {
+            phone: item.phone,
+            name: (item.name || prev?.name || '').trim(),
+            source: source || item.source || prev?.source || 'selected'
+          });
+        }
+        renderBulkSelected();
+        renderBulkContacts();
+      }
+
+      function renderBulkContacts() {
+        const box = document.getElementById('bulkContactsList');
+        const meta = document.getElementById('bulkContactsMeta');
+        if (!bulkContacts.length) {
+          meta.textContent = 'No saved chats or leads with phone numbers yet.';
+          box.innerHTML = '<p class="meta">Numbers appear here after customers message you or a lead is captured.</p>';
+          return;
+        }
+        meta.textContent = bulkContacts.length + ' saved number' + (bulkContacts.length === 1 ? '' : 's') + ' from chats and leads.';
+        box.innerHTML = bulkContacts.map((c) => {
+          const checked = bulkSelected.has(c.phone) ? ' checked' : '';
+          const src = (c.sources || []).join(', ') || 'saved';
+          const extra = c.context ? ' · ' + c.context : '';
+          return '<label class="pick-item"><input type="checkbox" data-phone="' + htmlEsc(c.phone) + '"' + checked + ' />' +
+            '<span><strong>' + htmlEsc(c.name || c.phone) + '</strong>' +
+            (c.name ? '<div class="sub meta">' + htmlEsc(c.phone) + '</div>' : '') +
+            '<div class="sub meta">' + htmlEsc(src + extra) + '</div></span></label>';
+        }).join('');
+        box.querySelectorAll('input[type=checkbox]').forEach((boxEl) => {
+          boxEl.onchange = () => {
+            const phone = boxEl.getAttribute('data-phone');
+            const contact = bulkContacts.find((c) => c.phone === phone);
+            if (boxEl.checked) addBulkRecipients([contact || { phone }], (contact?.sources || [])[0] || 'saved');
+            else {
+              bulkSelected.delete(phone);
+              renderBulkSelected();
+            }
+          };
+        });
+      }
+
+      async function loadBulkContacts() {
+        const meta = document.getElementById('bulkContactsMeta');
+        meta.textContent = 'Loading saved numbers…';
+        try {
+          const res = await fetch('/api/tenant/bulk/contacts');
+          const data = await res.json();
+          if (res.status === 403) {
+            document.getElementById('bulkCard').hidden = true;
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || 'Could not load contacts');
+          bulkContacts = data.contacts || [];
+          renderBulkContacts();
+        } catch (err) {
+          meta.textContent = err.message || 'Could not load contacts';
+        }
+      }
+
+      function bulkSummary(data, prefix) {
+        return prefix +
+          (data.valid || 0) + ' valid · ' +
+          (data.invalid || 0) + ' invalid · ' +
+          (data.duplicates || 0) + ' duplicate' +
+          (data.skippedEmpty ? ' · ' + data.skippedEmpty + ' empty skipped' : '');
+      }
+
+      function setupBulkUi() {
+        if (bulkUiReady) return;
+        bulkUiReady = true;
+        document.getElementById('bulkCsvFile').onchange = async (e) => {
+          const file = e.target.files && e.target.files[0];
+          const status = document.getElementById('bulkCsvStatus');
+          if (!file) return;
+          status.textContent = 'Reading CSV…';
+          const form = new FormData();
+          form.append('file', file);
+          try {
+            const res = await fetch('/api/tenant/bulk/parse-csv', { method: 'POST', body: form });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'CSV parse failed');
+            addBulkRecipients(data.recipients, 'csv');
+            status.textContent = bulkSummary(data, 'CSV: ');
+            status.className = 'meta ok';
+          } catch (err) {
+            status.textContent = err.message || 'CSV parse failed';
+            status.className = 'meta';
+          }
+          e.target.value = '';
+        };
+        document.getElementById('bulkPasteBtn').onclick = async () => {
+          const status = document.getElementById('bulkPasteStatus');
+          const text = document.getElementById('bulkPaste').value;
+          status.textContent = 'Checking numbers…';
+          try {
+            const res = await fetch('/api/tenant/bulk/parse-text', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not parse numbers');
+            addBulkRecipients(data.recipients, 'paste');
+            status.textContent = bulkSummary(data, 'Paste: ');
+            status.className = 'meta ok';
+          } catch (err) {
+            status.textContent = err.message || 'Could not parse numbers';
+            status.className = 'meta';
+          }
+        };
+        document.getElementById('bulkSelectAllBtn').onclick = () => {
+          addBulkRecipients(bulkContacts, 'saved');
+        };
+        document.getElementById('bulkClearSavedBtn').onclick = () => {
+          for (const c of bulkContacts) bulkSelected.delete(c.phone);
+          renderBulkSelected();
+          renderBulkContacts();
+        };
+        document.getElementById('bulkRefreshContactsBtn').onclick = () => loadBulkContacts();
+        document.getElementById('bulkSendBtn').onclick = startBulkSend;
+        document.getElementById('bulkStopBtn').onclick = stopBulkSend;
+        renderBulkSelected();
+        pollBulkStatus();
+        loadBulkHistory();
+      }
+
+      let bulkPollTimer = null;
+
+      function renderBulkJob(job) {
+        const status = document.getElementById('bulkSendStatus');
+        const stats = document.getElementById('bulkStats');
+        const log = document.getElementById('bulkResultLog');
+        const sendBtn = document.getElementById('bulkSendBtn');
+        const stopBtn = document.getElementById('bulkStopBtn');
+        if (!job) {
+          stats.hidden = true;
+          log.hidden = true;
+          stopBtn.hidden = true;
+          sendBtn.disabled = false;
+          return;
+        }
+        const running = job.status === 'running';
+        sendBtn.disabled = running;
+        stopBtn.hidden = !running;
+        status.textContent = job.message || job.status;
+        status.className = 'meta' + (job.status === 'completed' ? ' ok' : '');
+        stats.hidden = false;
+        document.getElementById('bulkStatTotal').textContent = job.total || 0;
+        document.getElementById('bulkStatSent').textContent = job.sent || 0;
+        document.getElementById('bulkStatFailed').textContent = job.failed || 0;
+        document.getElementById('bulkStatRemain').textContent = job.remaining || 0;
+        const rows = (job.results || []).slice().reverse();
+        log.hidden = !rows.length;
+        log.innerHTML = rows.map((r) => {
+          const cls = r.status === 'sent' ? 'log-ok' : (r.status === 'failed' || r.status === 'cancelled' ? 'log-err' : '');
+          const extra = r.error ? ' — ' + r.error : '';
+          const who = (r.name ? r.name + ' · ' : '') + r.phone;
+          return '<div class="' + cls + '">' + htmlEsc(r.status) + ': ' + htmlEsc(who) + htmlEsc(extra) + '</div>';
+        }).join('');
+        if (running && !bulkPollTimer) {
+          bulkPollTimer = setInterval(pollBulkStatus, 1500);
+        }
+        if (!running && bulkPollTimer) {
+          clearInterval(bulkPollTimer);
+          bulkPollTimer = null;
+          loadBulkHistory();
+        }
+      }
+
+      function friendlyBulkStatus(status) {
+        if (status === 'completed') return 'Finished';
+        if (status === 'stopped') return 'Stopped';
+        if (status === 'interrupted') return 'Interrupted (server restart)';
+        if (status === 'failed') return 'Failed';
+        if (status === 'running') return 'Sending';
+        if (status === 'cancelled') return 'Cancelled';
+        if (status === 'sent') return 'Sent';
+        return status || '';
+      }
+
+      function renderBulkHistory(campaigns) {
+        const box = document.getElementById('bulkHistoryList');
+        const meta = document.getElementById('bulkHistoryMeta');
+        if (!campaigns || !campaigns.length) {
+          meta.textContent = 'No campaigns yet. After you send, results stay here.';
+          box.innerHTML = '';
+          return;
+        }
+        meta.textContent = campaigns.length + ' recent campaign' + (campaigns.length === 1 ? '' : 's') + '.';
+        box.innerHTML = campaigns.map((c) => {
+          const when = c.startedAt ? new Date(c.startedAt).toLocaleString() : '';
+          const preview = c.templatePreview ? '<div class="meta" style="margin:6px 0">' + htmlEsc(c.templatePreview) + '</div>' : '';
+          const rows = (c.results || []).map((r) => {
+            const cls = r.status === 'sent' ? 'log-ok' : (r.status === 'failed' || r.status === 'cancelled' ? 'log-err' : '');
+            const extra = r.error ? ' — ' + r.error : '';
+            const who = (r.name ? r.name + ' · ' : '') + r.phone;
+            return '<div class="' + cls + '">' + htmlEsc(friendlyBulkStatus(r.status)) + ': ' + htmlEsc(who) + htmlEsc(extra) + '</div>';
+          }).join('');
+          return '<details class="hist"><summary>' + htmlEsc(when) + ' · ' +
+            htmlEsc(friendlyBulkStatus(c.status)) +
+            ' · ' + (c.total || 0) + ' total · ' + (c.sent || 0) + ' sent · ' +
+            (c.failed || 0) + ' failed · ' + (c.cancelled || c.skipped || 0) + ' cancelled</summary>' +
+            preview + (rows ? '<div class="log-list" style="margin-top:8px">' + rows + '</div>' : '') +
+            '</details>';
+        }).join('');
+      }
+
+      async function loadBulkHistory() {
+        try {
+          const res = await fetch('/api/tenant/bulk/history');
+          if (res.status === 403) return;
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not load history');
+          renderBulkHistory(data.campaigns || []);
+        } catch (err) {
+          const meta = document.getElementById('bulkHistoryMeta');
+          if (meta) meta.textContent = err.message || 'Could not load history';
+        }
+      }
+
+      async function pollBulkStatus() {
+        try {
+          const res = await fetch('/api/tenant/bulk/status');
+          if (res.status === 403) return;
+          const data = await res.json();
+          if (data.job) renderBulkJob(data.job);
+        } catch {
+          // ignore poll errors
+        }
+      }
+
+      async function startBulkSend() {
+        const status = document.getElementById('bulkSendStatus');
+        const recipients = [...bulkSelected.values()];
+        const message = document.getElementById('bulkMessage').value;
+        if (!recipients.length) {
+          status.textContent = 'Select at least one recipient first.';
+          return;
+        }
+        if (!String(message || '').trim()) {
+          status.textContent = 'Write a message first. You can use {name}.';
+          return;
+        }
+        if (recipients.length > 100) {
+          status.textContent = 'Safety cap: send at most 100 numbers per campaign. Remove some recipients.';
+          return;
+        }
+        status.textContent = 'Starting campaign…';
+        try {
+          const res = await fetch('/api/tenant/bulk/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recipients, message })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not start send');
+          renderBulkJob(data.job);
+        } catch (err) {
+          status.textContent = err.message || 'Could not start send';
+          status.className = 'meta';
+        }
+      }
+
+      async function stopBulkSend() {
+        try {
+          const res = await fetch('/api/tenant/bulk/stop', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not stop');
+          renderBulkJob(data.job);
+        } catch (err) {
+          document.getElementById('bulkSendStatus').textContent = err.message || 'Could not stop';
+        }
+      }
 
       loadMe();
       loadWelcomePreview();

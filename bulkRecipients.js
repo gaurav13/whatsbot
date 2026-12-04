@@ -1,0 +1,204 @@
+/** Phone normalize + CSV/paste parsing for Bulk Messaging (no sending). */
+
+const MAX_ROWS = 5000;
+
+export function normalizeBulkPhone(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length < 10 || digits.length > 15) return null;
+  return digits;
+}
+
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',' || ch === ';' || ch === '\t') {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function headerIndex(cells) {
+  const lower = cells.map((c) => String(c || '').trim().toLowerCase());
+  const phoneKeys = ['phone', 'mobile', 'number', 'whatsapp', 'contact', 'msisdn', 'phone_number', 'phonenumber'];
+  const nameKeys = ['name', 'customer', 'customer_name', 'full_name', 'fullname'];
+  const phone = lower.findIndex((c) => phoneKeys.includes(c.replace(/\s+/g, '_')));
+  const name = lower.findIndex((c) => nameKeys.includes(c.replace(/\s+/g, '_')));
+  const looksLikeHeader = phone >= 0 || name >= 0;
+  return looksLikeHeader ? { phone: phone >= 0 ? phone : 0, name: name >= 0 ? name : -1 } : null;
+}
+
+export function parseBulkCsv(text) {
+  const raw = String(text || '').replace(/^\uFEFF/, '');
+  const lines = raw.split(/\r?\n/).filter((line) => String(line).trim());
+  const invalid = [];
+  const seen = new Map();
+  let duplicates = 0;
+  let skippedEmpty = 0;
+
+  if (!lines.length) {
+    return {
+      recipients: [],
+      valid: 0,
+      invalid: 0,
+      duplicates: 0,
+      skippedEmpty: 0,
+      invalidRows: [],
+    };
+  }
+
+  let start = 0;
+  let cols = { phone: 0, name: 1 };
+  const header = headerIndex(splitCsvLine(lines[0]));
+  if (header) {
+    cols = header;
+    start = 1;
+  }
+
+  for (let i = start; i < lines.length && i < MAX_ROWS + start; i += 1) {
+    const cells = splitCsvLine(lines[i]);
+    const phoneRaw = cells[cols.phone] || '';
+    const nameRaw = cols.name >= 0 ? cells[cols.name] || '' : cells.length > 1 ? cells[1] : '';
+    if (!String(phoneRaw).trim()) {
+      skippedEmpty += 1;
+      continue;
+    }
+    const phone = normalizeBulkPhone(phoneRaw);
+    if (!phone) {
+      invalid.push({ row: i + 1, raw: phoneRaw, reason: 'Invalid phone' });
+      continue;
+    }
+    if (seen.has(phone)) {
+      duplicates += 1;
+      const prev = seen.get(phone);
+      if (!prev.name && nameRaw) prev.name = String(nameRaw).trim();
+      continue;
+    }
+    seen.set(phone, {
+      phone,
+      name: String(nameRaw || '').trim(),
+      source: 'csv',
+    });
+  }
+
+  const recipients = [...seen.values()];
+  return {
+    recipients,
+    valid: recipients.length,
+    invalid: invalid.length,
+    duplicates,
+    skippedEmpty,
+    invalidRows: invalid.slice(0, 50),
+  };
+}
+
+export function parseBulkPaste(text) {
+  const chunks = String(text || '')
+    .split(/[\n,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const invalid = [];
+  const seen = new Map();
+  let duplicates = 0;
+  let skippedEmpty = 0;
+
+  for (const chunk of chunks.slice(0, MAX_ROWS)) {
+    if (!chunk) {
+      skippedEmpty += 1;
+      continue;
+    }
+    const phone = normalizeBulkPhone(chunk);
+    if (!phone) {
+      invalid.push({ raw: chunk, reason: 'Invalid phone' });
+      continue;
+    }
+    if (seen.has(phone)) {
+      duplicates += 1;
+      continue;
+    }
+    seen.set(phone, { phone, name: '', source: 'paste' });
+  }
+
+  const recipients = [...seen.values()];
+  return {
+    recipients,
+    valid: recipients.length,
+    invalid: invalid.length,
+    duplicates,
+    skippedEmpty,
+    invalidRows: invalid.slice(0, 50),
+  };
+}
+
+export function mergeSavedContacts({ chats = [], leads = [] } = {}) {
+  const map = new Map();
+
+  const upsert = (rawPhone, extra = {}) => {
+    const phone = normalizeBulkPhone(rawPhone);
+    if (!phone) return;
+    const prev = map.get(phone) || {
+      phone,
+      name: '',
+      sources: [],
+      lastAt: null,
+      context: '',
+    };
+    if (extra.name && !prev.name) prev.name = String(extra.name).trim();
+    if (extra.source && !prev.sources.includes(extra.source)) prev.sources.push(extra.source);
+    if (extra.lastAt && (!prev.lastAt || new Date(extra.lastAt) > new Date(prev.lastAt))) {
+      prev.lastAt = extra.lastAt;
+    }
+    if (extra.context && (!prev.context || extra.source === 'lead')) {
+      prev.context = String(extra.context).slice(0, 140);
+    }
+    map.set(phone, prev);
+  };
+
+  for (const row of chats) {
+    upsert(row.phone || row.jid, {
+      source: 'chat',
+      lastAt: row.last_at,
+      context: 'Recent chat',
+    });
+  }
+  for (const row of leads) {
+    const details = row.lead_details && typeof row.lead_details === 'object' ? row.lead_details : {};
+    const contextBits = [details.source, details.project, details.message].filter(Boolean);
+    upsert(row.customer_phone, {
+      name: row.customer_name,
+      source: 'lead',
+      lastAt: row.created_at,
+      context: contextBits.join(' · ') || 'Lead',
+    });
+  }
+
+  return [...map.values()].sort((a, b) => {
+    const ta = a.lastAt ? new Date(a.lastAt).getTime() : 0;
+    const tb = b.lastAt ? new Date(b.lastAt).getTime() : 0;
+    return tb - ta;
+  });
+}

@@ -12,6 +12,7 @@ import {
   baileysAuthClearAll,
   setTenantLinkedWhatsapp,
   isTenantPlanActive,
+  canLinkWhatsApp,
   listTenantIdsWithBaileysCreds,
   ensurePlatformTenant,
   tryAcquireWhatsAppLock,
@@ -185,6 +186,12 @@ export function listWhatsAppInstances() {
   }));
 }
 
+export function getConnectedTenantSock(tenantId) {
+  const inst = instances.get(String(tenantId || ''));
+  if (!inst?.sock || inst.connectionStatus !== 'connected') return null;
+  return inst.sock;
+}
+
 export function getTenantQrState(tenantId) {
   const inst = instances.get(String(tenantId));
   if (!inst) {
@@ -218,6 +225,8 @@ export function publicQrPayload(state = {}) {
   else if (connecting) displayStatus = 'Connecting…';
   else if (['logged_out', 'stopped'].includes(connectionStatus)) displayStatus = 'Disconnected';
   else if (connectionStatus === 'disabled') displayStatus = 'Disabled';
+  else if (connectionStatus === 'pending_activation' || state.pendingActivation)
+    displayStatus = 'Pending admin activation';
   else if (connectionStatus === 'conflict')
     displayStatus = 'Session conflict — Reset & re-link this number';
   return {
@@ -325,6 +334,13 @@ export async function startTenantSession(
       const tenant = await getTenantById(id);
       if (tenant && !isTenantPlanActive(tenant)) {
         inst.connectionStatus = 'disabled';
+        settle();
+        return inst;
+      }
+      if (tenant && !canLinkWhatsApp(tenant)) {
+        inst.connectionStatus = 'pending_activation';
+        inst.qrDataUrl = null;
+        inst.allowQr = false;
         settle();
         return inst;
       }
@@ -704,6 +720,10 @@ export async function restoreAuthenticatedSessions() {
       (await tenantHasRegisteredAuth(id, authFolder(id))) ||
       (tenant?.is_platform &&
         (await tenantHasRegisteredAuth(id, path.join(__dirname, 'baileys_auth_info'))));
+    if (!canLinkWhatsApp(tenant)) {
+      console.log(`♻️ Skip restore ${id} (WhatsApp pending admin activation)`);
+      continue;
+    }
     if (ok || tenant?.linked_whatsapp) restore.push(id);
     else console.log(`♻️ Skip restore ${id} (no registered WhatsApp creds yet)`);
   }

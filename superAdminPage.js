@@ -152,14 +152,24 @@ export function superAdminDashboardHtml() {
       }
       body.innerHTML = tenants.map((t) => {
         const wa = t.linked_whatsapp || '—';
+        const waPending = t.whatsapp_enabled !== true && !t.is_platform;
+        const waAccess = waPending
+          ? badge('Pending QR activation', 'warn')
+          : badge('QR activated', 'ok');
         const waStatus = t.session_status === 'connected'
           ? badge('Connected', 'ok')
+          : t.session_status === 'pending_activation'
+            ? badge('Pending activation', 'warn')
           : badge(t.session_status || 'Disconnected', t.session_status === 'disabled' ? 'err' : 'warn');
         const key = t.api_key_type === 'BYOK' ? badge('BYOK', 'byok') : badge('Master key', 'warn');
         const modelOptions = [{ id: '', label: 'Provider default' }].concat(
           MODEL_CATALOG.filter((m) => ['deepseek', 'groq', 'gemini', 'anthropic'].includes(m.provider))
             .map((m) => ({ id: m.id, label: m.label }))
         );
+        const bulkOn = t.bulk_enabled === true;
+        const bulkBadge = bulkOn
+          ? badge('Bulk sender on', 'ok')
+          : badge('Bulk sender off', 'warn');
         const expired = t.plan_expires_at && new Date(t.plan_expires_at).getTime() < Date.now();
         const acct = !t.is_active || expired
           ? badge(expired ? 'Expired' : 'Disabled', 'err')
@@ -171,7 +181,7 @@ export function superAdminDashboardHtml() {
             '<div><span class="col-label">Business</span><div class="biz">' + (t.business_name || '') + (t.is_platform ? ' · platform' : '') + '</div>' +
             '<div class="email">' + (t.phone || '') + (t.email ? '<br>' + t.email : '') + '<br>' +
             (t.business_category ? categoryLabel(t.business_category) : (t.business_type || '')) + '</div></div>' +
-            '<div><span class="col-label">WhatsApp</span>' + wa + '<br>' + waStatus + '</div>' +
+            '<div><span class="col-label">WhatsApp</span>' + wa + '<br>' + waAccess + '<br>' + waStatus + '</div>' +
             '<div><span class="col-label">AI</span>' + key +
             selectHtml('ai-provider', TENANT_AI_PROVIDERS, t.ai_provider || 'deepseek') +
             selectHtml('ai-model', modelOptions, t.ai_model || '') +
@@ -186,7 +196,7 @@ export function superAdminDashboardHtml() {
             '<div class="field-row"><label>Msg</label><input class="mini msg-quota" type="number" min="0" value="' + (t.message_quota || 0) + '" />' +
             '<label>Used</label><input class="mini msg-used" type="number" min="0" value="' + (t.messages_used || 0) + '" /></div>' +
             '<div class="email">Left ' + t.remaining + ' tok · ' + (t.messages_remaining || 0) + ' msg</div></div>' +
-            '<div><span class="col-label">Plan</span>' + acct +
+            '<div><span class="col-label">Plan</span>' + acct + '<br>' + bulkBadge +
             '<input class="expires" type="datetime-local" value="' + expiresVal + '" style="margin-top:6px" />' +
             '<div class="email">Reset ' + resetLabel + '</div></div>' +
           '</div>' +
@@ -195,6 +205,11 @@ export function superAdminDashboardHtml() {
             '<button class="secondary" type="button" data-act="renew">+30 Days Renew</button>' +
             '<button class="secondary" type="button" data-act="reset">Reset used</button>' +
             '<button class="secondary" type="button" data-act="toggle">' + (t.is_active && !expired ? 'Disable' : 'Enable') + '</button>' +
+            (t.is_platform
+              ? ''
+              : '<button type="button" data-act="activatewa">' + (waPending ? 'Activate WhatsApp' : 'Deactivate WhatsApp') + '</button>') +
+            '<button type="button" data-act="bulksender"' + (bulkOn ? ' class="danger"' : '') + '>' +
+              (bulkOn ? 'Disable Bulk Sender' : 'Enable Bulk Sender') + '</button>' +
             '<button class="danger" type="button" data-act="disconnect">Disconnect WA</button>' +
             '<button class="danger" type="button" data-act="resetwa">Reset Session &amp; Re-link</button>' +
             (t.is_platform
@@ -253,6 +268,20 @@ export function superAdminDashboardHtml() {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_active: !disable })
+          });
+        } else if (act === 'bulksender') {
+          const disableBulk = btn.textContent.indexOf('Disable Bulk') !== -1;
+          res = await fetch('/api/admin/tenants/' + id + '/bulk-access', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !disableBulk })
+          });
+        } else if (act === 'activatewa') {
+          const deactivate = btn.textContent.includes('Deactivate');
+          res = await fetch('/api/admin/tenants/' + id + '/whatsapp-access', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !deactivate })
           });
         } else if (act === 'disconnect') {
           res = await fetch('/api/admin/tenants/' + id + '/disconnect', { method: 'POST' });

@@ -198,6 +198,35 @@ export async function initDatabase() {
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS phone TEXT;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_category TEXT;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS quick_replies JSONB;`);
+  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS whatsapp_enabled BOOLEAN;`);
+  await pool.query(`
+    UPDATE tenants
+    SET whatsapp_enabled = TRUE
+    WHERE whatsapp_enabled IS NULL
+      AND (
+        COALESCE(is_platform, FALSE) = TRUE
+        OR NULLIF(linked_whatsapp, '') IS NOT NULL
+      )
+  `);
+  await pool.query(`
+    UPDATE tenants
+    SET whatsapp_enabled = FALSE
+    WHERE whatsapp_enabled IS NULL
+  `);
+  await pool.query(
+    `ALTER TABLE tenants ALTER COLUMN whatsapp_enabled SET DEFAULT FALSE`
+  );
+  await pool.query(
+    `ALTER TABLE tenants ALTER COLUMN whatsapp_enabled SET NOT NULL`
+  );
+  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_enabled BOOLEAN;`);
+  await pool.query(`
+    UPDATE tenants
+    SET bulk_enabled = FALSE
+    WHERE bulk_enabled IS NULL
+  `);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN bulk_enabled SET DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN bulk_enabled SET NOT NULL`);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN email DROP NOT NULL;`);
   await pool.query(`
     UPDATE tenants
@@ -255,6 +284,43 @@ export async function initDatabase() {
     CREATE INDEX IF NOT EXISTS message_logs_tenant_idx
     ON message_logs (tenant_id, created_at DESC);
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bulk_campaigns (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id UUID NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running',
+      summary TEXT,
+      template_preview TEXT,
+      total INTEGER NOT NULL DEFAULT 0,
+      sent INTEGER NOT NULL DEFAULT 0,
+      failed INTEGER NOT NULL DEFAULT 0,
+      cancelled INTEGER NOT NULL DEFAULT 0,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      finished_at TIMESTAMPTZ
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS bulk_campaigns_tenant_idx
+    ON bulk_campaigns (tenant_id, started_at DESC);
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bulk_campaign_recipients (
+      id BIGSERIAL PRIMARY KEY,
+      campaign_id UUID NOT NULL REFERENCES bulk_campaigns(id) ON DELETE CASCADE,
+      tenant_id UUID NOT NULL,
+      phone TEXT NOT NULL,
+      name TEXT,
+      status TEXT NOT NULL DEFAULT 'queued',
+      error TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS bulk_campaign_recipients_campaign_idx
+    ON bulk_campaign_recipients (campaign_id, id);
+  `);
+  await markInterruptedBulkCampaigns();
 
   await pool.query(`
     CREATE INDEX IF NOT EXISTS token_usage_tenant_idx
@@ -715,6 +781,37 @@ export async function baileysAuthClearAll(tenantId = null) {
   return true;
 }
 
+function whatsappStatusLabel(row) {
+  if (!row) return 'pending_activation';
+  if (row.is_platform || row.whatsapp_enabled === true) return 'activated';
+  return 'pending_activation';
+}
+
+export function isWhatsAppEnabled(tenant) {
+  if (!tenant) return false;
+  if (tenant.is_platform) return true;
+  return tenant.whatsapp_enabled === true;
+}
+
+export function canLinkWhatsApp(tenant) {
+  return Boolean(tenant) && isTenantPlanActive(tenant) && isWhatsAppEnabled(tenant);
+}
+
+export function pendingWhatsAppQrPayload(extra = {}) {
+  return {
+    connectionStatus: 'pending_activation',
+    qrDataUrl: null,
+    hasQr: false,
+    connected: false,
+    scanning: false,
+    pendingActivation: true,
+    whatsapp_enabled: false,
+    displayStatus: 'Pending admin activation',
+    error: 'WhatsApp QR is pending admin activation.',
+    ...extra,
+  };
+}
+
 function publicTenant(row) {
   if (!row) return null;
   const gemini = decryptSecret(row.gemini_api_key);
@@ -732,6 +829,9 @@ function publicTenant(row) {
     messages_used: Number(row.messages_used) || 0,
     is_platform: row.is_platform,
     is_active: row.is_active !== false,
+    whatsapp_enabled: row.is_platform ? true : row.whatsapp_enabled === true,
+    whatsapp_status: whatsappStatusLabel(row),
+    bulk_enabled: row.bulk_enabled === true,
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -798,8 +898,8 @@ export async function createTenant({
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, NOW(), $11)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, NOW(), $12)
     RETURNING *;
     `,
     [
@@ -812,6 +912,7 @@ export async function createTenant({
       encryptSecret(geminiApiKey),
       encryptSecret(groqApiKey),
       Number(tokenQuota) || 50000,
+      Boolean(isPlatform),
       Boolean(isPlatform),
       Boolean(isPlatform) ? null : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
     ]
@@ -1063,6 +1164,9 @@ export async function listTenantsAdmin() {
       business_category: row.business_category || 'general',
       is_platform: row.is_platform,
       is_active: row.is_active !== false,
+      whatsapp_enabled: row.is_platform ? true : row.whatsapp_enabled === true,
+      whatsapp_status: whatsappStatusLabel(row),
+      bulk_enabled: row.bulk_enabled === true,
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1167,6 +1271,17 @@ export async function adminUpdateTenant(id, patch = {}) {
     }
   }
 
+  const whatsappEnabled = current.is_platform
+    ? true
+    : patch.whatsapp_enabled === undefined
+      ? current.whatsapp_enabled === true
+      : Boolean(patch.whatsapp_enabled);
+
+  const bulkEnabled =
+    patch.bulk_enabled === undefined
+      ? current.bulk_enabled === true
+      : Boolean(patch.bulk_enabled);
+
   const result = await pool.query(
     `
     UPDATE tenants
@@ -1179,7 +1294,9 @@ export async function adminUpdateTenant(id, patch = {}) {
         quota_reset_at = $8,
         ai_provider = $9,
         ai_model = $10,
-        custom_api_key = $11
+        custom_api_key = $11,
+        whatsapp_enabled = $12,
+        bulk_enabled = $13
     WHERE id = $1
     RETURNING *;
     `,
@@ -1195,9 +1312,23 @@ export async function adminUpdateTenant(id, patch = {}) {
       aiProvider,
       aiModel,
       customKey,
+      whatsappEnabled,
+      bulkEnabled,
     ]
   );
   return publicTenant(result.rows[0]);
+}
+
+export function isBulkEnabled(tenant) {
+  return Boolean(tenant) && tenant.bulk_enabled === true;
+}
+
+export async function setTenantWhatsAppEnabled(id, enabled) {
+  return adminUpdateTenant(id, { whatsapp_enabled: Boolean(enabled) });
+}
+
+export async function setTenantBulkEnabled(id, enabled) {
+  return adminUpdateTenant(id, { bulk_enabled: Boolean(enabled) });
 }
 
 export async function deleteTenant(id) {
@@ -1211,6 +1342,8 @@ export async function deleteTenant(id) {
   if (!pool) throw new Error('Database is not configured');
 
   for (const sql of [
+    `DELETE FROM bulk_campaign_recipients WHERE tenant_id = $1`,
+    `DELETE FROM bulk_campaigns WHERE tenant_id = $1`,
     `DELETE FROM tenant_leads WHERE tenant_id = $1`,
     `DELETE FROM message_logs WHERE tenant_id = $1`,
     `DELETE FROM token_usage WHERE tenant_id = $1`,
@@ -1275,6 +1408,217 @@ export function isMessageQuotaExceeded(tenant) {
   const quota = Number(tenant.message_quota);
   if (!Number.isFinite(quota)) return false;
   return used >= quota;
+}
+
+function campaignCounts(results = []) {
+  const sent = results.filter((r) => r.status === 'sent').length;
+  const failed = results.filter((r) => r.status === 'failed').length;
+  const cancelled = results.filter((r) => r.status === 'cancelled' || r.status === 'skipped').length;
+  return {
+    total: results.length,
+    sent,
+    failed,
+    cancelled,
+    remaining: Math.max(0, results.length - sent - failed - cancelled),
+  };
+}
+
+export function sanitizeBulkError(err) {
+  const raw = err == null ? '' : err instanceof Error ? err.message : String(err);
+  return String(raw)
+    .split('\n')[0]
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+}
+
+function publicCampaignRow(row, recipients = []) {
+  if (!row) return null;
+  const counts = campaignCounts(recipients.length ? recipients : [
+    ...Array(Number(row.sent) || 0).fill({ status: 'sent' }),
+    ...Array(Number(row.failed) || 0).fill({ status: 'failed' }),
+    ...Array(Number(row.cancelled) || 0).fill({ status: 'cancelled' }),
+  ]);
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    status: row.status,
+    message: row.summary || '',
+    templatePreview: row.template_preview || '',
+    total: Number(row.total) || counts.total,
+    sent: Number(row.sent) || counts.sent,
+    failed: Number(row.failed) || counts.failed,
+    skipped: Number(row.cancelled) || counts.cancelled,
+    cancelled: Number(row.cancelled) || counts.cancelled,
+    remaining: Math.max(
+      0,
+      (Number(row.total) || counts.total) -
+        (Number(row.sent) || counts.sent) -
+        (Number(row.failed) || counts.failed) -
+        (Number(row.cancelled) || counts.cancelled)
+    ),
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    results: recipients.map((r) => ({
+      phone: r.phone,
+      name: r.name || '',
+      status: r.status,
+      error: r.error || null,
+      at: r.updated_at,
+    })),
+  };
+}
+
+export async function markInterruptedBulkCampaigns() {
+  const pool = await getPool();
+  if (!pool) return 0;
+  const result = await pool.query(
+    `
+    UPDATE bulk_campaigns
+    SET status = 'interrupted',
+        summary = 'Stopped when the server restarted. Remaining numbers were not sent.',
+        finished_at = COALESCE(finished_at, NOW())
+    WHERE status = 'running'
+    RETURNING id
+    `
+  );
+  if (result.rowCount) {
+    await pool.query(
+      `
+      UPDATE bulk_campaign_recipients
+      SET status = 'cancelled',
+          error = 'Server restarted',
+          updated_at = NOW()
+      WHERE campaign_id = ANY($1::uuid[])
+        AND status IN ('queued', 'pending', 'sending')
+      `,
+      [result.rows.map((r) => r.id)]
+    );
+  }
+  return result.rowCount || 0;
+}
+
+export async function createBulkCampaign({
+  tenantId,
+  summary,
+  templatePreview,
+  recipients = [],
+}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) throw new Error('Database is not configured');
+  const created = await pool.query(
+    `
+    INSERT INTO bulk_campaigns
+      (tenant_id, status, summary, template_preview, total, sent, failed, cancelled)
+    VALUES ($1, 'running', $2, $3, $4, 0, 0, 0)
+    RETURNING *;
+    `,
+    [tenantId, summary || 'Starting campaign…', String(templatePreview || '').slice(0, 240), recipients.length]
+  );
+  const campaign = created.rows[0];
+  for (const row of recipients) {
+    await pool.query(
+      `
+      INSERT INTO bulk_campaign_recipients (campaign_id, tenant_id, phone, name, status)
+      VALUES ($1, $2, $3, $4, 'queued')
+      `,
+      [campaign.id, tenantId, row.phone, row.name || '']
+    );
+  }
+  return publicCampaignRow(campaign, recipients.map((r) => ({ ...r, status: 'queued' })));
+}
+
+export async function saveBulkCampaignProgress(campaignId, { status, summary, results = [], finishedAt = null } = {}) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return null;
+  const counts = campaignCounts(results);
+  const updated = await pool.query(
+    `
+    UPDATE bulk_campaigns
+    SET status = $2,
+        summary = $3,
+        total = $4,
+        sent = $5,
+        failed = $6,
+        cancelled = $7,
+        finished_at = $8
+    WHERE id = $1
+    RETURNING *;
+    `,
+    [
+      campaignId,
+      status,
+      summary || '',
+      counts.total,
+      counts.sent,
+      counts.failed,
+      counts.cancelled,
+      finishedAt,
+    ]
+  );
+  for (const row of results) {
+    await pool.query(
+      `
+      UPDATE bulk_campaign_recipients
+      SET name = COALESCE(NULLIF($3, ''), name),
+          status = $4,
+          error = $5,
+          updated_at = NOW()
+      WHERE campaign_id = $1 AND phone = $2
+      `,
+      [campaignId, row.phone, row.name || '', row.status, row.error || null]
+    );
+  }
+  return updated.rows[0] || null;
+}
+
+export async function listBulkCampaigns(tenantId, { limit = 20 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const campaigns = await pool.query(
+    `
+    SELECT * FROM bulk_campaigns
+    WHERE tenant_id = $1
+    ORDER BY started_at DESC
+    LIMIT $2
+    `,
+    [tenantId, Math.min(Number(limit) || 20, 50)]
+  );
+  if (!campaigns.rows.length) return [];
+  const ids = campaigns.rows.map((r) => r.id);
+  const recips = await pool.query(
+    `
+    SELECT * FROM bulk_campaign_recipients
+    WHERE campaign_id = ANY($1::uuid[])
+    ORDER BY id ASC
+    `,
+    [ids]
+  );
+  const byCampaign = new Map();
+  for (const row of recips.rows) {
+    const list = byCampaign.get(row.campaign_id) || [];
+    list.push(row);
+    byCampaign.set(row.campaign_id, list);
+  }
+  return campaigns.rows.map((row) => publicCampaignRow(row, byCampaign.get(row.id) || []));
+}
+
+export async function logBulkMessageOutcome({
+  tenantId,
+  phone = null,
+  jid = null,
+  ok = true,
+} = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return null;
+  await pool.query(
+    `
+    INSERT INTO message_logs (tenant_id, jid, phone, direction, source)
+    VALUES ($1, $2, $3, 'out', $4)
+    `,
+    [tenantId, jid, phone || phoneFromJid(jid), ok ? 'bulk' : 'bulk_failed']
+  );
+  return true;
 }
 
 export async function recordTenantMessage({
@@ -1343,6 +1687,29 @@ export async function insertTenantLead({
     ]
   );
   return result.rows[0] || null;
+}
+
+export async function listTenantRecentChatPhones(tenantId, { limit = 2000 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const result = await pool.query(
+    `
+    SELECT
+      COALESCE(NULLIF(phone, ''), split_part(jid, '@', 1)) AS phone,
+      MAX(created_at) AS last_at
+    FROM message_logs
+    WHERE tenant_id = $1
+      AND (
+        COALESCE(NULLIF(phone, ''), '') <> ''
+        OR COALESCE(NULLIF(jid, ''), '') <> ''
+      )
+    GROUP BY 1
+    ORDER BY MAX(created_at) DESC
+    LIMIT $2
+    `,
+    [tenantId, Math.min(Number(limit) || 2000, 5000)]
+  );
+  return result.rows;
 }
 
 export async function listTenantLeads(tenantId, { limit = 200 } = {}) {

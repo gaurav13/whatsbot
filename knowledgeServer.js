@@ -30,15 +30,21 @@ import {
   updateTenantSettings,
   updateTenantKnowledge,
   listTenantLeads,
+  listTenantRecentChatPhones,
   listTenantsAdmin,
   isTenantPlanActive,
+  canLinkWhatsApp,
+  pendingWhatsAppQrPayload,
   adminUpdateTenant,
+  setTenantWhatsAppEnabled,
+  setTenantBulkEnabled,
+  isBulkEnabled,
+  listBulkCampaigns,
   deleteTenant,
   phoneFromJid,
   ensurePlatformTenant,
 } from './db.js';
 import {
-  startTenantSession,
   stopTenantSession,
   destroyTenantRuntime,
   getTenantQrState,
@@ -87,6 +93,14 @@ import {
 } from './demoProfiles.js';
 import { listVilasaLeads } from './vilasaDemo.js';
 import { leadsToCsv } from './leadCapture.js';
+import { parseBulkCsv, parseBulkPaste, mergeSavedContacts } from './bulkRecipients.js';
+import {
+  startBulkJob,
+  getBulkJob,
+  stopBulkJob,
+  MAX_BULK_RECIPIENTS,
+  isTenantWhatsAppConnected,
+} from './bulkSender.js';
 import { previewTenantChat } from './tenantPrompt.js';
 
 const upload = multer({
@@ -591,8 +605,49 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   );
 
+  async function requireWhatsAppLink(req, res) {
+    const tenant = await getTenantById(req.session.tenantId);
+    if (!tenant) {
+      res.status(401).json({ ok: false, error: 'Not signed in' });
+      return null;
+    }
+    if (!canLinkWhatsApp(tenant)) {
+      const pending = !tenant.is_platform && tenant.whatsapp_enabled !== true;
+      res.status(403).json({
+        ok: false,
+        ...publicQrPayload(
+          pendingWhatsAppQrPayload({
+            error: pending
+              ? 'WhatsApp QR is pending admin activation.'
+              : 'Your plan is inactive. WhatsApp linking is unavailable.',
+            displayStatus: pending ? 'Pending admin activation' : 'Disabled',
+            connectionStatus: pending ? 'pending_activation' : 'disabled',
+          })
+        ),
+      });
+      return null;
+    }
+    return tenant;
+  }
+
   app.get('/api/tenant/qr.json', requireTenant, async (req, res) => {
     try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!tenant) return res.status(401).json({ ok: false, error: 'Not signed in' });
+      if (!canLinkWhatsApp(tenant)) {
+        const pending = tenant.whatsapp_enabled !== true && !tenant.is_platform;
+        return res.json(
+          publicQrPayload(
+            pendingWhatsAppQrPayload({
+              error: pending
+                ? 'WhatsApp QR is pending admin activation.'
+                : 'Your plan is inactive. WhatsApp linking is unavailable.',
+              displayStatus: pending ? 'Pending admin activation' : 'Disabled',
+              connectionStatus: pending ? 'pending_activation' : 'disabled',
+            })
+          )
+        );
+      }
       if (isEvolutionEnabled()) {
         const state = await ensureEvolutionSessionForUi(req.session.tenantId, {
           syncGlobalQr: false,
@@ -607,6 +662,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.post('/api/tenant/whatsapp/start', requireTenant, async (req, res) => {
     try {
+      if (!(await requireWhatsAppLink(req, res))) return;
       const id = req.session.tenantId;
       if (isEvolutionEnabled()) {
         const current = publicQrPayload(getEvolutionSession(id));
@@ -645,6 +701,117 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
+  app.use('/api/tenant/bulk', requireTenant, async (req, res, next) => {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!isBulkEnabled(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Bulk Messaging is not enabled for this workspace.',
+        });
+      }
+      next();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/bulk', (req, res) => {
+    res.json({
+      ok: true,
+      enabled: true,
+      recipientsReady: true,
+      maxRecipients: MAX_BULK_RECIPIENTS,
+      connected: isTenantWhatsAppConnected(req.session.tenantId),
+      job: getBulkJob(req.session.tenantId),
+    });
+  });
+
+  app.get('/api/tenant/bulk/contacts', async (req, res) => {
+    try {
+      const [chats, leads] = await Promise.all([
+        listTenantRecentChatPhones(req.session.tenantId),
+        listTenantLeads(req.session.tenantId, { limit: 2000 }),
+      ]);
+      const contacts = mergeSavedContacts({ chats, leads });
+      res.json({ ok: true, contacts, count: contacts.length });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/bulk/parse-csv', upload.single('file'), (req, res) => {
+    try {
+      if (!req.file?.buffer) {
+        return res.status(400).json({ ok: false, error: 'Upload a .csv file.' });
+      }
+      const name = String(req.file.originalname || '').toLowerCase();
+      const mime = String(req.file.mimetype || '');
+      if (name && !name.endsWith('.csv') && mime && !/csv|text\/plain|octet-stream/i.test(mime)) {
+        return res.status(400).json({ ok: false, error: 'Only .csv files are accepted.' });
+      }
+      const parsed = parseBulkCsv(req.file.buffer.toString('utf8'));
+      res.json({ ok: true, ...parsed });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/bulk/parse-text', (req, res) => {
+    try {
+      const parsed = parseBulkPaste(req.body?.text || req.body?.numbers || '');
+      res.json({ ok: true, ...parsed });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/bulk/send', async (req, res) => {
+    try {
+      const job = await startBulkJob(req.session.tenantId, {
+        recipients: req.body?.recipients || [],
+        template: req.body?.message || req.body?.template || '',
+      });
+      res.json({ ok: true, job });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/bulk/status', (req, res) => {
+    const job = getBulkJob(req.session.tenantId);
+    res.json({
+      ok: true,
+      connected: isTenantWhatsAppConnected(req.session.tenantId),
+      job,
+    });
+  });
+
+  app.get('/api/tenant/bulk/history', async (req, res) => {
+    try {
+      const campaigns = await listBulkCampaigns(req.session.tenantId, { limit: 20 });
+      res.json({ ok: true, campaigns });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/bulk/stop', (req, res) => {
+    try {
+      const job = stopBulkJob(req.session.tenantId);
+      res.json({ ok: true, job });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.use('/api/tenant/bulk', (_req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: 'This bulk action is not available yet.',
+    });
+  });
+
   app.get('/api/tenant/leads/export', requireTenant, async (req, res) => {
     try {
       const leads = await listTenantLeads(req.session.tenantId, { limit: 2000 });
@@ -663,6 +830,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.post('/api/tenant/whatsapp/logout', requireTenant, async (req, res) => {
     try {
+      if (!(await requireWhatsAppLink(req, res))) return;
       if (isEvolutionEnabled()) {
         const result = await logoutEvolutionSession(req.session.tenantId, {
           restart: true,
@@ -777,6 +945,8 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
           const sess = sessions.get(String(t.id));
           const status = !isTenantPlanActive(t)
             ? 'disabled'
+            : !canLinkWhatsApp(t)
+              ? 'pending_activation'
             : sess?.connectionStatus === 'connected'
               ? 'connected'
               : sess?.connectionStatus || 'disconnected';
@@ -794,22 +964,41 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
+  async function stopTenantWhatsApp(id) {
+    if (isEvolutionEnabled()) {
+      await logoutEvolutionSession(id, { restart: false });
+    } else {
+      await stopTenantSession(id, { logout: false, restart: false });
+    }
+  }
+
   app.patch('/api/admin/tenants/:id', async (req, res) => {
     try {
       const tenant = await adminUpdateTenant(req.params.id, req.body || {});
-      if (req.body?.is_active === false) {
-        if (isEvolutionEnabled()) {
-          await logoutEvolutionSession(req.params.id, { restart: false });
-        } else {
-          await stopTenantSession(req.params.id, { logout: false, restart: false });
-        }
-      } else if (req.body?.is_active === true || Number(req.body?.renew_days) > 0) {
-        if (isEvolutionEnabled()) {
-          ensureEvolutionSessionForUi(req.params.id).catch(() => {});
-        } else {
-          startTenantSession(req.params.id, { allowQr: false, silent: true }).catch(() => {});
-        }
+      if (req.body?.is_active === false || req.body?.whatsapp_enabled === false) {
+        await stopTenantWhatsApp(req.params.id);
       }
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/bulk-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.bulk_enabled !== false;
+      const tenant = await setTenantBulkEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/whatsapp-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.whatsapp_enabled !== false;
+      const tenant = await setTenantWhatsAppEnabled(req.params.id, enabled);
+      if (!enabled) await stopTenantWhatsApp(req.params.id);
       res.json({ ok: true, tenant });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });
@@ -834,6 +1023,13 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.post('/api/admin/tenants/:id/reset-whatsapp', async (req, res) => {
     try {
+      const tenant = await getTenantById(req.params.id);
+      if (!canLinkWhatsApp(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Activate WhatsApp for this tenant before generating a QR.',
+        });
+      }
       if (isEvolutionEnabled()) {
         const state = await resetEvolutionSession(req.params.id, {
           restart: true,

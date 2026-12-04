@@ -2,6 +2,7 @@ import fs from 'fs';
 import axios from 'axios';
 import QRCode from 'qrcode';
 import { setQr, clearQr, setConnectionStatus } from '../qrState.js';
+import { getTenantById, canLinkWhatsApp } from '../db.js';
 
 /**
  * Evolution API v2 client + per-tenant QR/session cache.
@@ -440,6 +441,13 @@ export async function ensureEvolutionSessionForUi(
 ) {
   const id = String(tenantId || '');
   if (!id) return blankSession('');
+  const tenant = await getTenantById(id).catch(() => null);
+  if (tenant && !canLinkWhatsApp(tenant)) {
+    const inst = getEvolutionSession(id);
+    inst.connectionStatus = 'pending_activation';
+    inst.qrDataUrl = null;
+    return inst;
+  }
   const inst = getEvolutionSession(id);
   inst.syncGlobalQr = Boolean(syncGlobalQr);
   if (forceQr) {
