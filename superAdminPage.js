@@ -201,6 +201,7 @@ export function superAdminDashboardHtml() {
             '<div class="email">Reset ' + resetLabel + '</div></div>' +
           '</div>' +
           '<div class="actions">' +
+            '<button type="button" data-act="opendash">Open Dashboard</button>' +
             '<button type="button" data-act="save">Save</button>' +
             '<button class="secondary" type="button" data-act="renew">+30 Days Renew</button>' +
             '<button class="secondary" type="button" data-act="reset">Reset used</button>' +
@@ -235,7 +236,13 @@ export function superAdminDashboardHtml() {
       msg.textContent = 'Saving…';
       try {
         let res;
-        if (act === 'save') {
+        if (act === 'opendash') {
+          res = await fetch('/api/admin/tenants/' + id + '/impersonate', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not open dashboard');
+          window.location.href = data.redirect || '/dashboard';
+          return;
+        } else if (act === 'save') {
           res = await fetch('/api/admin/tenants/' + id, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },

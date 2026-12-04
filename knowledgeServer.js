@@ -386,6 +386,8 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     if (!req.session) return finish();
     req.session.tenantId = null;
     req.session.tenantEmail = null;
+    req.session.tenantPhone = null;
+    req.session.impersonating = false;
     req.session.authenticated = false;
     req.session.destroy((err) => {
       if (err) console.warn('session destroy:', err?.message || err);
@@ -496,6 +498,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
     req.session.authenticated = true;
     req.session.username = String(username);
+    req.session.impersonating = false;
     return res.redirect('/');
   });
 
@@ -505,7 +508,13 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.get('/api/tenant/me', requireTenant, async (req, res) => {
     const tenant = await getPublicTenantById(req.session.tenantId);
-    res.json({ ok: true, tenant });
+    const impersonating = Boolean(req.session.authenticated && req.session.impersonating);
+    res.json({
+      ok: true,
+      tenant,
+      impersonating,
+      adminUsername: impersonating ? req.session.username || 'admin' : null,
+    });
   });
 
   app.get('/api/tenant/preview', requireTenant, async (req, res) => {
@@ -928,6 +937,56 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   });
   app.get('/settings', (_req, res) => {
     res.redirect('/admin/ai');
+  });
+
+  function stopImpersonation(req) {
+    req.session.impersonating = false;
+    req.session.tenantId = null;
+    req.session.tenantEmail = null;
+    req.session.tenantPhone = null;
+  }
+
+  app.post('/api/admin/tenants/:id/impersonate', async (req, res) => {
+    try {
+      if (!req.session?.authenticated) {
+        return res.status(401).json({ ok: false, error: 'Admin login required.' });
+      }
+      const tenant = await getPublicTenantById(req.params.id);
+      if (!tenant) {
+        return res.status(404).json({ ok: false, error: 'Tenant not found.' });
+      }
+      req.session.impersonating = true;
+      req.session.tenantId = tenant.id;
+      req.session.tenantEmail = tenant.email;
+      req.session.tenantPhone = tenant.phone;
+      req.session.save((err) => {
+        if (err) {
+          return res.status(500).json({ ok: false, error: 'Could not switch dashboard.' });
+        }
+        res.json({ ok: true, redirect: '/dashboard', tenant });
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/impersonate/stop', (req, res) => {
+    if (!req.session?.authenticated) {
+      return res.status(401).json({ ok: false, error: 'Admin login required.' });
+    }
+    stopImpersonation(req);
+    req.session.save((err) => {
+      if (err) {
+        return res.status(500).json({ ok: false, error: 'Could not return to admin.' });
+      }
+      res.json({ ok: true, redirect: '/admin/dashboard' });
+    });
+  });
+
+  app.get('/admin/exit-dashboard', (req, res) => {
+    if (!req.session?.authenticated) return res.redirect('/operator');
+    stopImpersonation(req);
+    req.session.save(() => res.redirect('/admin/dashboard'));
   });
 
   app.get('/api/admin/tenants', async (_req, res) => {

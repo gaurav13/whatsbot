@@ -40,6 +40,7 @@ const shell = (title, body) => `<!doctype html>
     .banner { padding:12px 14px; border-radius:12px; margin:0 0 12px; font-size:.95rem; line-height:1.45; }
     .banner.warn { background:#3a3018; color:#fbbf24; }
     .banner.ok { background:#163226; color:#86efac; }
+    .banner.admin { background:#1e3a5f; color:#dbeafe; display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
     .pill { display:inline-block; margin-left:8px; padding:3px 10px; border-radius:999px; font-size:.75rem; font-weight:700; vertical-align:middle; }
     .pill.warn { background:#3a3018; color:#fbbf24; }
     .pill.ok { background:#163226; color:#86efac; }
@@ -137,7 +138,11 @@ export function tenantDashboardPage() {
   return shell(
     'Dashboard — WBOT',
     `<div class="wrap">
-      <div class="nav"><a href="/dashboard">Dashboard</a><a href="/logout">Logout</a></div>
+      <div class="nav"><a href="/dashboard">Dashboard</a><a href="/logout" id="logoutLink">Logout</a></div>
+      <div class="banner admin" id="adminViewBanner" hidden>
+        <span id="adminViewText">Viewing as a client</span>
+        <a href="/admin/exit-dashboard"><button type="button">Back to Admin</button></a>
+      </div>
       <h1><span id="biz">Your workspace</span> <span class="pill warn" id="waAccessPill">Checking…</span></h1>
       <p class="sub" id="meta">Loading…</p>
 
@@ -339,6 +344,20 @@ export function tenantDashboardPage() {
         const data = await res.json();
         const t = data.tenant;
         document.getElementById('biz').textContent = t.business_name;
+        const adminBanner = document.getElementById('adminViewBanner');
+        const adminText = document.getElementById('adminViewText');
+        if (data.impersonating) {
+          adminBanner.hidden = false;
+          const who = t.business_name + (t.email ? ' · ' + t.email : t.phone ? ' · ' + t.phone : '');
+          adminText.textContent = 'Viewing as ' + who + ' (admin)';
+          const logoutLink = document.getElementById('logoutLink');
+          if (logoutLink) {
+            logoutLink.textContent = 'Admin panel';
+            logoutLink.href = '/admin/exit-dashboard';
+          }
+        } else {
+          adminBanner.hidden = true;
+        }
         document.getElementById('meta').textContent =
           (t.phone || '') + (t.email ? ' · ' + t.email : '') + ' · ' + (t.business_category || t.business_type);
         document.getElementById('businessName').value = t.business_name;
