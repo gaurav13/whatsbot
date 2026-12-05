@@ -12,6 +12,7 @@ import {
   isMessageQuotaExceeded,
   recordTenantMessage,
   isTenantPlanActive,
+  isTenantPhoneMuted,
 } from './db.js';
 import {
   hydrateUserSession,
@@ -308,6 +309,13 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       }
 
       const senderJid = chatJid;
+      if (liveTenant?.id) {
+        const senderPhone = phoneFromJid(senderJid);
+        if (await isTenantPhoneMuted(liveTenant.id, senderPhone)) {
+          console.log(`🔇 Bot off for ${senderPhone} — skipping auto-reply`);
+          return;
+        }
+      }
       const selectedId = extractInteractiveSelection(msg);
       const messageText = inboundText;
       if (!messageText.trim() && !selectedId) return;

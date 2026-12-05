@@ -278,6 +278,21 @@ export async function initDatabase() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS tenant_muted_contacts (
+      id BIGSERIAL PRIMARY KEY,
+      tenant_id UUID NOT NULL,
+      phone TEXT NOT NULL,
+      name TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (tenant_id, phone)
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS tenant_muted_contacts_tenant_idx
+    ON tenant_muted_contacts (tenant_id, created_at DESC);
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS message_logs (
       id BIGSERIAL PRIMARY KEY,
       tenant_id UUID,
@@ -1363,6 +1378,7 @@ export async function deleteTenant(id) {
   if (!pool) throw new Error('Database is not configured');
 
   for (const sql of [
+    `DELETE FROM tenant_muted_contacts WHERE tenant_id = $1`,
     `DELETE FROM bulk_campaign_recipients WHERE tenant_id = $1`,
     `DELETE FROM bulk_campaigns WHERE tenant_id = $1`,
     `DELETE FROM tenant_leads WHERE tenant_id = $1`,
@@ -1731,6 +1747,131 @@ export async function listTenantRecentChatPhones(tenantId, { limit = 2000 } = {}
     [tenantId, Math.min(Number(limit) || 2000, 5000)]
   );
   return result.rows;
+}
+
+export function normalizeMutedPhone(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length < 10 || digits.length > 15) return null;
+  return digits;
+}
+
+function mutedPhoneVariants(raw) {
+  const phone = normalizeMutedPhone(raw);
+  if (!phone) return [];
+  const variants = [phone];
+  if (phone.length === 12 && phone.startsWith('91')) variants.push(phone.slice(2));
+  if (phone.length === 10) variants.push(`91${phone}`);
+  return [...new Set(variants)];
+}
+
+export async function listTenantMutedContacts(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const result = await pool.query(
+    `
+    SELECT phone, name, created_at
+    FROM tenant_muted_contacts
+    WHERE tenant_id = $1
+    ORDER BY created_at DESC
+    `,
+    [tenantId]
+  );
+  return result.rows;
+}
+
+export async function isTenantPhoneMuted(tenantId, rawPhone) {
+  const pool = await getPool();
+  const variants = mutedPhoneVariants(rawPhone);
+  if (!pool || !tenantId || !variants.length) return false;
+  const result = await pool.query(
+    `
+    SELECT 1
+    FROM tenant_muted_contacts
+    WHERE tenant_id = $1
+      AND phone = ANY($2::text[])
+    LIMIT 1
+    `,
+    [tenantId, variants]
+  );
+  return Boolean(result.rows[0]);
+}
+
+export async function upsertTenantMutedContacts(tenantId, entries = []) {
+  const pool = await getPool();
+  if (!pool || !tenantId) throw new Error('Database is not configured');
+  const added = [];
+  const skipped = [];
+  const seen = new Set();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const raw = typeof entry === 'string' ? entry : entry?.phone;
+    const phone = normalizeMutedPhone(raw);
+    const name = String(typeof entry === 'object' && entry ? entry.name || entry.label || '' : '').trim() || null;
+    if (!phone) {
+      skipped.push(String(raw || '').trim());
+      continue;
+    }
+    if (seen.has(phone)) continue;
+    seen.add(phone);
+    await pool.query(
+      `
+      INSERT INTO tenant_muted_contacts (tenant_id, phone, name)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (tenant_id, phone)
+      DO UPDATE SET name = COALESCE(EXCLUDED.name, tenant_muted_contacts.name)
+      `,
+      [tenantId, phone, name]
+    );
+    added.push({ phone, name });
+  }
+  return { added, skipped };
+}
+
+export async function removeTenantMutedContact(tenantId, rawPhone) {
+  const pool = await getPool();
+  const variants = mutedPhoneVariants(rawPhone);
+  if (!pool || !tenantId || !variants.length) return false;
+  const result = await pool.query(
+    `
+    DELETE FROM tenant_muted_contacts
+    WHERE tenant_id = $1
+      AND phone = ANY($2::text[])
+    RETURNING phone
+    `,
+    [tenantId, variants]
+  );
+  return Boolean(result.rows[0]);
+}
+
+export async function listTenantMutedSuggestions(tenantId) {
+  const muted = await listTenantMutedContacts(tenantId);
+  const mutedSet = new Set();
+  for (const row of muted) {
+    for (const variant of mutedPhoneVariants(row.phone)) mutedSet.add(variant);
+  }
+  const [chats, leads] = await Promise.all([
+    listTenantRecentChatPhones(tenantId, { limit: 400 }),
+    listTenantLeads(tenantId, { limit: 200 }),
+  ]);
+  const map = new Map();
+  for (const lead of leads) {
+    const phone = normalizeMutedPhone(lead.customer_phone);
+    if (!phone || mutedSet.has(phone)) continue;
+    map.set(phone, {
+      phone,
+      name: String(lead.customer_name || '').trim(),
+      source: 'lead',
+    });
+  }
+  for (const chat of chats) {
+    const phone = normalizeMutedPhone(chat.phone);
+    if (!phone || mutedSet.has(phone) || map.has(phone)) continue;
+    map.set(phone, { phone, name: '', source: 'chat' });
+  }
+  return [...map.values()];
 }
 
 export async function listTenantLeads(tenantId, { limit = 200 } = {}) {

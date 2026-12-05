@@ -168,6 +168,7 @@ export function tenantDashboardPage() {
         <button type="button" data-tab="setup" class="active">Setup / AI</button>
         <button type="button" data-tab="whatsapp">WhatsApp</button>
         <button type="button" data-tab="bulk" id="tabBulk" hidden>Bulk Messaging</button>
+        <button type="button" data-tab="mute">Bot Off Numbers</button>
         <button type="button" data-tab="leads">Leads &amp; Logs</button>
       </nav>
 
@@ -348,6 +349,38 @@ export function tenantDashboardPage() {
       </div>
       </div>
 
+      <div class="tab-panel" id="panel-mute" hidden>
+      <div class="card">
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Bot Off Numbers</h2>
+        <p class="meta">Selected numbers will <strong>not</strong> receive automated bot replies. Incoming chats from these numbers stay silent from the AI — you can still message them yourself or include them in Bulk Messaging.</p>
+        <p class="meta" id="muteStatus"></p>
+        <div class="bulk-grid">
+          <div>
+            <div class="opt-card">
+              <h3>Turn the bot off for a number</h3>
+              <label>Paste numbers (one per line, or comma-separated)</label>
+              <textarea id="mutePaste" placeholder="9876543210&#10;919876543210" style="min-height:88px"></textarea>
+              <div class="row">
+                <button id="muteAddPasteBtn" type="button">Add pasted numbers</button>
+              </div>
+              <label>Pick from known chats and leads</label>
+              <div class="pick-list" id="muteSuggestList"><p class="meta">Loading…</p></div>
+              <div class="row">
+                <button id="muteAddSelectedBtn" class="secondary" type="button">Add checked numbers</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="opt-card">
+              <h3>Bot is currently off for</h3>
+              <p class="meta" id="muteCount">0 numbers</p>
+              <div id="muteList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+
       <div class="tab-panel" id="panel-leads" hidden>
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Leads</h2>
@@ -377,7 +410,7 @@ export function tenantDashboardPage() {
     <script>
       let currentDashTab = 'setup';
       function showDashTab(id) {
-        const allowed = ['setup', 'whatsapp', 'bulk', 'leads'];
+        const allowed = ['setup', 'whatsapp', 'bulk', 'mute', 'leads'];
         let tab = allowed.includes(id) ? id : 'setup';
         if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = 'setup';
         currentDashTab = tab;
@@ -499,6 +532,7 @@ export function tenantDashboardPage() {
         }
         const hashTab = (location.hash || '').replace(/^#/, '');
         showDashTab(hashTab || currentDashTab || 'setup');
+        loadMuted();
       }
 
       const QR_MAX = 20;
@@ -1255,6 +1289,108 @@ export function tenantDashboardPage() {
           document.getElementById('bulkSendStatus').textContent = err.message || 'Could not stop';
         }
       }
+
+      let muteSuggestions = [];
+
+      function renderMuted(data) {
+        const muted = data.muted || [];
+        muteSuggestions = data.suggestions || [];
+        document.getElementById('muteCount').textContent =
+          muted.length + (muted.length === 1 ? ' number' : ' numbers');
+        document.getElementById('muteList').innerHTML = muted.length
+          ? muted.map((row) => {
+              const label = (row.name ? htmlEsc(row.name) + ' · ' : '') + htmlEsc(row.phone);
+              return '<div class="sel-item"><span>' + label + '</span>' +
+                '<button type="button" class="secondary mute-off-btn" data-phone="' + htmlEsc(row.phone) + '">Turn bot on</button></div>';
+            }).join('')
+          : '<p class="meta">No numbers are muted. The bot still auto-replies to everyone.</p>';
+        document.getElementById('muteSuggestList').innerHTML = muteSuggestions.length
+          ? muteSuggestions.map((row) => {
+              const who = (row.name ? htmlEsc(row.name) + ' · ' : '') + htmlEsc(row.phone);
+              const src = row.source === 'lead' ? 'lead' : 'chat';
+              return '<label class="pick-item"><input type="checkbox" class="mute-pick" value="' + htmlEsc(row.phone) + '" />' +
+                '<span><strong>' + who + '</strong><p class="sub">' + src + '</p></span></label>';
+            }).join('')
+          : '<p class="meta">No extra chats or leads to pick from. Paste a number instead.</p>';
+      }
+
+      async function loadMuted() {
+        try {
+          const res = await fetch('/api/tenant/muted-numbers');
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not load Bot Off Numbers');
+          renderMuted(data);
+        } catch (err) {
+          document.getElementById('muteStatus').textContent = err.message || 'Could not load Bot Off Numbers';
+        }
+      }
+
+      async function addMutedNumbers(entries) {
+        const status = document.getElementById('muteStatus');
+        status.textContent = 'Saving…';
+        try {
+          const res = await fetch('/api/tenant/muted-numbers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ numbers: entries })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not add numbers');
+          renderMuted(data);
+          const skipped = (data.skipped || []).filter(Boolean);
+          status.textContent = (data.added || []).length
+            ? 'Bot is now off for ' + data.added.length + ' number(s).'
+            : (skipped.length ? 'Could not read those numbers. Use 10-digit or country-code format.' : 'Nothing new added.');
+          status.className = 'meta ' + ((data.added || []).length ? 'ok' : '');
+        } catch (err) {
+          status.textContent = err.message || 'Could not add numbers';
+          status.className = 'meta';
+        }
+      }
+
+      document.getElementById('muteAddPasteBtn').onclick = () => {
+        const text = document.getElementById('mutePaste').value;
+        const phones = String(text || '').split(/[\s,;]+/).map((p) => p.trim()).filter(Boolean);
+        if (!phones.length) {
+          document.getElementById('muteStatus').textContent = 'Paste at least one phone number first.';
+          return;
+        }
+        addMutedNumbers(phones.map((phone) => ({ phone }))).then(() => {
+          document.getElementById('mutePaste').value = '';
+        });
+      };
+
+      document.getElementById('muteAddSelectedBtn').onclick = () => {
+        const picked = [...document.querySelectorAll('.mute-pick:checked')].map((el) => {
+          const phone = el.value;
+          const row = muteSuggestions.find((s) => s.phone === phone);
+          return { phone, name: row?.name || '' };
+        });
+        if (!picked.length) {
+          document.getElementById('muteStatus').textContent = 'Check at least one number from the list.';
+          return;
+        }
+        addMutedNumbers(picked);
+      };
+
+      document.getElementById('muteList').onclick = async (e) => {
+        const btn = e.target.closest('.mute-off-btn');
+        if (!btn) return;
+        const phone = btn.dataset.phone;
+        const status = document.getElementById('muteStatus');
+        status.textContent = 'Turning bot back on…';
+        try {
+          const res = await fetch('/api/tenant/muted-numbers/' + encodeURIComponent(phone), { method: 'DELETE' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not unmute');
+          renderMuted(data);
+          status.textContent = 'Bot will auto-reply to ' + phone + ' again.';
+          status.className = 'meta ok';
+        } catch (err) {
+          status.textContent = err.message || 'Could not unmute';
+          status.className = 'meta';
+        }
+      };
 
       loadMe();
       loadWelcomePreview();

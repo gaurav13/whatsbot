@@ -31,6 +31,10 @@ import {
   updateTenantKnowledge,
   listTenantLeads,
   listTenantRecentChatPhones,
+  listTenantMutedContacts,
+  listTenantMutedSuggestions,
+  upsertTenantMutedContacts,
+  removeTenantMutedContact,
   listTenantsAdmin,
   isTenantPlanActive,
   canLinkWhatsApp,
@@ -712,6 +716,57 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     try {
       const leads = await listTenantLeads(req.session.tenantId);
       res.json({ ok: true, leads });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/muted-numbers', requireTenant, async (req, res) => {
+    try {
+      const tenantId = req.session.tenantId;
+      const [muted, suggestions] = await Promise.all([
+        listTenantMutedContacts(tenantId),
+        listTenantMutedSuggestions(tenantId),
+      ]);
+      res.json({ ok: true, muted, suggestions });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/muted-numbers', requireTenant, async (req, res) => {
+    try {
+      const body = req.body || {};
+      let entries = [];
+      if (Array.isArray(body.numbers)) entries = body.numbers;
+      else if (Array.isArray(body.phones)) {
+        entries = body.phones.map((phone) => ({ phone }));
+      } else if (typeof body.text === 'string') {
+        entries = body.text.split(/[\s,;]+/).filter(Boolean).map((phone) => ({ phone }));
+      } else if (body.phone) {
+        entries = [{ phone: body.phone, name: body.name || body.label || '' }];
+      }
+      const result = await upsertTenantMutedContacts(req.session.tenantId, entries);
+      const muted = await listTenantMutedContacts(req.session.tenantId);
+      const suggestions = await listTenantMutedSuggestions(req.session.tenantId);
+      res.json({ ok: true, ...result, muted, suggestions });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.delete('/api/tenant/muted-numbers/:phone', requireTenant, async (req, res) => {
+    try {
+      const removed = await removeTenantMutedContact(
+        req.session.tenantId,
+        decodeURIComponent(String(req.params.phone || ''))
+      );
+      if (!removed) {
+        return res.status(404).json({ ok: false, error: 'That number is not on the Bot Off list.' });
+      }
+      const muted = await listTenantMutedContacts(req.session.tenantId);
+      const suggestions = await listTenantMutedSuggestions(req.session.tenantId);
+      res.json({ ok: true, muted, suggestions });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || String(err) });
     }
