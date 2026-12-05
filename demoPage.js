@@ -1,3 +1,5 @@
+import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
+
 export function demoPageHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -6,6 +8,7 @@ export function demoPageHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Website Demo — GS AI</title>
   <style>
+    ${SLIM_SCROLLBAR_CSS}
     :root {
       --bg: #071018;
       --card: #101c27;

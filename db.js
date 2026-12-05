@@ -16,6 +16,15 @@ import {
   normalizeOptionalEmail,
 } from './tenantCatalog.js';
 import { normalizeQuickReplies } from './quickReplies.js';
+import {
+  DEFAULT_REMINDER_TZ,
+  DEFAULT_REMINDER_TEMPLATE,
+  computeInitialRemindAt,
+  computeNextRemindAt,
+  currentPeriod,
+  dueDateForDayOfMonth,
+  localDateString,
+} from './reminderSchedule.js';
 
 const { Pool } = pg;
 
@@ -243,6 +252,14 @@ export async function initDatabase() {
   `);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT TRUE`);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET NOT NULL`);
+  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
+  await pool.query(`
+    UPDATE tenants
+    SET reminders_enabled = FALSE
+    WHERE reminders_enabled IS NULL
+  `);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN reminders_enabled SET DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN reminders_enabled SET NOT NULL`);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN email DROP NOT NULL;`);
   await pool.query(`
     UPDATE tenants
@@ -298,6 +315,171 @@ export async function initDatabase() {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS tenant_muted_contacts_tenant_idx
     ON tenant_muted_contacts (tenant_id, created_at DESC);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reminder_accounts (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id UUID NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      account_type TEXT NOT NULL,
+      template TEXT NOT NULL,
+      schedule_kind TEXT NOT NULL,
+      day_of_month SMALLINT,
+      interval_days SMALLINT,
+      installment_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      max_reminders_per_cycle INTEGER NOT NULL DEFAULT 8,
+      skip_if_muted BOOLEAN NOT NULL DEFAULT TRUE,
+      timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+      quiet_hours_start TIME NOT NULL DEFAULT TIME '21:00',
+      quiet_hours_end TIME NOT NULL DEFAULT TIME '08:00',
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT reminder_accounts_type_chk
+        CHECK (account_type IN ('recurring', 'udhaar')),
+      CONSTRAINT reminder_accounts_schedule_kind_chk
+        CHECK (schedule_kind IN ('day_of_month', 'interval_days')),
+      CONSTRAINT reminder_accounts_schedule_xor_chk
+        CHECK (
+          (schedule_kind = 'day_of_month'
+            AND day_of_month BETWEEN 1 AND 31
+            AND interval_days IS NULL)
+          OR
+          (schedule_kind = 'interval_days'
+            AND interval_days BETWEEN 1 AND 90
+            AND day_of_month IS NULL)
+        ),
+      CONSTRAINT reminder_accounts_cap_chk
+        CHECK (max_reminders_per_cycle BETWEEN 0 AND 60)
+    );
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS reminder_accounts_tenant_phone_type_uidx
+    ON reminder_accounts (tenant_id, phone, account_type);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_accounts_tenant_idx
+    ON reminder_accounts (tenant_id, is_active, created_at DESC);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reminder_cycles (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id UUID NOT NULL,
+      account_id UUID NOT NULL REFERENCES reminder_accounts(id) ON DELETE CASCADE,
+      period_start DATE,
+      period_end DATE,
+      due_date DATE NOT NULL,
+      total_amount NUMERIC(12,2) NOT NULL,
+      remaining_amount NUMERIC(12,2) NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      status TEXT NOT NULL DEFAULT 'pending',
+      next_remind_at TIMESTAMPTZ,
+      reminders_sent_count INTEGER NOT NULL DEFAULT 0,
+      last_reminded_at TIMESTAMPTZ,
+      paid_at TIMESTAMPTZ,
+      cancelled_at TIMESTAMPTZ,
+      claimed_at TIMESTAMPTZ,
+      claimed_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT reminder_cycles_status_chk
+        CHECK (status IN ('pending', 'partial', 'paid', 'cancelled')),
+      CONSTRAINT reminder_cycles_amounts_chk
+        CHECK (
+          total_amount >= 0
+          AND remaining_amount >= 0
+          AND remaining_amount <= total_amount
+        )
+    );
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS reminder_cycles_recurring_period_uidx
+    ON reminder_cycles (account_id, period_start)
+    WHERE period_start IS NOT NULL;
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS reminder_cycles_open_udhaar_uidx
+    ON reminder_cycles (account_id)
+    WHERE status IN ('pending', 'partial') AND period_start IS NULL;
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_cycles_due_idx
+    ON reminder_cycles (tenant_id, next_remind_at)
+    WHERE status IN ('pending', 'partial') AND next_remind_at IS NOT NULL;
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_cycles_account_idx
+    ON reminder_cycles (account_id, created_at DESC);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reminder_payments (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id UUID NOT NULL,
+      account_id UUID NOT NULL REFERENCES reminder_accounts(id) ON DELETE CASCADE,
+      cycle_id UUID NOT NULL REFERENCES reminder_cycles(id) ON DELETE CASCADE,
+      amount NUMERIC(12,2) NOT NULL,
+      method TEXT,
+      note TEXT,
+      remaining_after NUMERIC(12,2) NOT NULL,
+      status_after TEXT NOT NULL,
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT reminder_payments_amount_chk CHECK (amount > 0),
+      CONSTRAINT reminder_payments_status_chk
+        CHECK (status_after IN ('pending', 'partial', 'paid', 'cancelled'))
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_payments_cycle_idx
+    ON reminder_payments (cycle_id, recorded_at DESC);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_payments_tenant_idx
+    ON reminder_payments (tenant_id, recorded_at DESC);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reminder_send_logs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id UUID NOT NULL,
+      account_id UUID NOT NULL REFERENCES reminder_accounts(id) ON DELETE CASCADE,
+      cycle_id UUID NOT NULL REFERENCES reminder_cycles(id) ON DELETE CASCADE,
+      scheduled_slot DATE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      skip_reason TEXT,
+      error TEXT,
+      message_preview TEXT,
+      queued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      finished_at TIMESTAMPTZ,
+      CONSTRAINT reminder_send_logs_status_chk
+        CHECK (status IN ('queued', 'sent', 'failed', 'skipped'))
+    );
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS reminder_send_logs_slot_uidx
+    ON reminder_send_logs (cycle_id, scheduled_slot);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_send_logs_tenant_idx
+    ON reminder_send_logs (tenant_id, queued_at DESC);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS reminder_send_logs_cycle_idx
+    ON reminder_send_logs (cycle_id, queued_at DESC);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tenant_outbound_locks (
+      tenant_id UUID PRIMARY KEY,
+      owner TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      locked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
   `);
 
   await pool.query(`
@@ -865,6 +1047,7 @@ function publicTenant(row) {
     bulk_enabled: row.bulk_enabled === true,
     whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
     bot_mute_enabled: row.bot_mute_enabled !== false,
+    reminders_enabled: row.reminders_enabled === true,
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -931,8 +1114,8 @@ export async function createTenant({
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, TRUE, NOW(), $12)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, TRUE, FALSE, NOW(), $12)
     RETURNING *;
     `,
     [
@@ -1202,6 +1385,7 @@ export async function listTenantsAdmin() {
       bulk_enabled: row.bulk_enabled === true,
       whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
       bot_mute_enabled: row.bot_mute_enabled !== false,
+      reminders_enabled: row.reminders_enabled === true,
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1327,6 +1511,11 @@ export async function adminUpdateTenant(id, patch = {}) {
       ? current.bot_mute_enabled !== false
       : Boolean(patch.bot_mute_enabled);
 
+  const remindersEnabled =
+    patch.reminders_enabled === undefined
+      ? current.reminders_enabled === true
+      : Boolean(patch.reminders_enabled);
+
   const result = await pool.query(
     `
     UPDATE tenants
@@ -1343,7 +1532,8 @@ export async function adminUpdateTenant(id, patch = {}) {
         whatsapp_enabled = $12,
         bulk_enabled = $13,
         whatsapp_fetch_enabled = $14,
-        bot_mute_enabled = $15
+        bot_mute_enabled = $15,
+        reminders_enabled = $16
     WHERE id = $1
     RETURNING *;
     `,
@@ -1363,6 +1553,7 @@ export async function adminUpdateTenant(id, patch = {}) {
       bulkEnabled,
       whatsappFetchEnabled,
       botMuteEnabled,
+      remindersEnabled,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1374,6 +1565,10 @@ export function isBulkEnabled(tenant) {
 
 export function isBotMuteEnabled(tenant) {
   return Boolean(tenant) && tenant.bot_mute_enabled !== false;
+}
+
+export function isRemindersEnabled(tenant) {
+  return Boolean(tenant) && tenant.reminders_enabled === true && tenant.is_active !== false;
 }
 
 export async function setTenantWhatsAppEnabled(id, enabled) {
@@ -1392,6 +1587,10 @@ export async function setTenantBotMuteEnabled(id, enabled) {
   return adminUpdateTenant(id, { bot_mute_enabled: Boolean(enabled) });
 }
 
+export async function setTenantRemindersEnabled(id, enabled) {
+  return adminUpdateTenant(id, { reminders_enabled: Boolean(enabled) });
+}
+
 export async function deleteTenant(id) {
   const current = await getTenantById(id);
   if (!current) throw new Error('Tenant not found');
@@ -1403,6 +1602,11 @@ export async function deleteTenant(id) {
   if (!pool) throw new Error('Database is not configured');
 
   for (const sql of [
+    `DELETE FROM reminder_payments WHERE tenant_id = $1`,
+    `DELETE FROM reminder_send_logs WHERE tenant_id = $1`,
+    `DELETE FROM reminder_cycles WHERE tenant_id = $1`,
+    `DELETE FROM reminder_accounts WHERE tenant_id = $1`,
+    `DELETE FROM tenant_outbound_locks WHERE tenant_id = $1`,
     `DELETE FROM tenant_muted_contacts WHERE tenant_id = $1`,
     `DELETE FROM bulk_campaign_recipients WHERE tenant_id = $1`,
     `DELETE FROM bulk_campaigns WHERE tenant_id = $1`,
@@ -1977,6 +2181,819 @@ export async function ensurePlatformTenant() {
   });
   console.log(`🏢 Platform tenant ready: ${created.email}`);
   return created;
+}
+
+function moneyAmount(value, { allowZero = false } = {}) {
+  const n = Math.round(Number(value) * 100) / 100;
+  if (!Number.isFinite(n) || n < 0) throw new Error('Enter a valid amount.');
+  if (!allowZero && n <= 0) throw new Error('Amount must be greater than zero.');
+  return n;
+}
+
+function parseSchedule(input = {}) {
+  const kind = String(input.schedule_kind || input.scheduleKind || '').trim();
+  if (kind === 'interval_days' || (!kind && (input.interval_days || input.intervalDays))) {
+    const interval = Math.max(1, Math.min(90, Number(input.interval_days || input.intervalDays) || 0));
+    if (!interval) throw new Error('interval_days must be between 1 and 90.');
+    return { schedule_kind: 'interval_days', day_of_month: null, interval_days: interval };
+  }
+  const day = Number(input.day_of_month || input.dayOfMonth);
+  if (!Number.isInteger(day) || day < 1 || day > 31) {
+    throw new Error('Provide day_of_month (1–31) or interval_days.');
+  }
+  return { schedule_kind: 'day_of_month', day_of_month: day, interval_days: null };
+}
+
+async function insertReminderCycle(client, {
+  tenantId,
+  account,
+  totalAmount,
+  periodStart = null,
+  periodEnd = null,
+  dueDate,
+}) {
+  const total = moneyAmount(totalAmount, { allowZero: true });
+  const nextAt = account.is_active === false
+    ? null
+    : computeInitialRemindAt(account, dueDate);
+  const result = await client.query(
+    `
+    INSERT INTO reminder_cycles (
+      tenant_id, account_id, period_start, period_end, due_date,
+      total_amount, remaining_amount, status, next_remind_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $6, 'pending', $7)
+    RETURNING *
+    `,
+    [tenantId, account.id, periodStart, periodEnd, dueDate, total, nextAt]
+  );
+  return result.rows[0];
+}
+
+export async function acquireTenantOutboundLock(tenantId, kind, { ttlMs = 120_000, owner } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return null;
+  const lockOwner = owner || `${kind}:${process.pid}:${Date.now()}`;
+  const result = await pool.query(
+    `
+    INSERT INTO tenant_outbound_locks (tenant_id, owner, kind, locked_at, expires_at)
+    VALUES ($1, $2, $3, NOW(), NOW() + ($4::int * INTERVAL '1 millisecond'))
+    ON CONFLICT (tenant_id) DO UPDATE
+      SET owner = EXCLUDED.owner,
+          kind = EXCLUDED.kind,
+          locked_at = NOW(),
+          expires_at = EXCLUDED.expires_at
+      WHERE tenant_outbound_locks.expires_at < NOW()
+    RETURNING *
+    `,
+    [tenantId, lockOwner, kind, ttlMs]
+  );
+  return result.rows[0] || null;
+}
+
+export async function renewTenantOutboundLock(tenantId, owner, { ttlMs = 120_000 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId || !owner) return false;
+  const result = await pool.query(
+    `
+    UPDATE tenant_outbound_locks
+    SET expires_at = NOW() + ($3::int * INTERVAL '1 millisecond')
+    WHERE tenant_id = $1 AND owner = $2
+    RETURNING tenant_id
+    `,
+    [tenantId, owner, ttlMs]
+  );
+  return Boolean(result.rows[0]);
+}
+
+export async function releaseTenantOutboundLock(tenantId, owner) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return;
+  if (owner) {
+    await pool.query(
+      `DELETE FROM tenant_outbound_locks WHERE tenant_id = $1 AND owner = $2`,
+      [tenantId, owner]
+    );
+  } else {
+    await pool.query(`DELETE FROM tenant_outbound_locks WHERE tenant_id = $1`, [tenantId]);
+  }
+}
+
+export async function createReminderAccount(tenantId, input = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) throw new Error('Database is not configured');
+  const name = String(input.name || '').trim();
+  const phone = normalizeMutedPhone(input.phone);
+  if (!name) throw new Error('Customer name is required.');
+  if (!phone) throw new Error('Enter a valid phone number.');
+  const accountType = String(input.account_type || input.accountType || '').trim();
+  if (!['recurring', 'udhaar'].includes(accountType)) {
+    throw new Error('account_type must be recurring or udhaar.');
+  }
+  const schedule = parseSchedule(input);
+  const installment = moneyAmount(
+    input.installment_amount ?? input.installmentAmount ?? input.amount ?? 0,
+    { allowZero: accountType === 'udhaar' }
+  );
+  const opening = moneyAmount(
+    input.opening_amount ?? input.openingAmount ?? input.amount ?? installment,
+    { allowZero: false }
+  );
+  const template = String(input.template || DEFAULT_REMINDER_TEMPLATE).trim() || DEFAULT_REMINDER_TEMPLATE;
+  const maxCap = Math.min(60, Math.max(0, Number(input.max_reminders_per_cycle ?? input.maxRemindersPerCycle ?? 8)));
+  const skipIfMuted = input.skip_if_muted !== false && input.skipIfMuted !== false;
+  const timezone = String(input.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ;
+  const notes = String(input.notes || '').trim() || null;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const accRes = await client.query(
+      `
+      INSERT INTO reminder_accounts (
+        tenant_id, name, phone, account_type, template, schedule_kind,
+        day_of_month, interval_days, installment_amount, max_reminders_per_cycle,
+        skip_if_muted, timezone, notes
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      RETURNING *
+      `,
+      [
+        tenantId,
+        name,
+        phone,
+        accountType,
+        template,
+        schedule.schedule_kind,
+        schedule.day_of_month,
+        schedule.interval_days,
+        accountType === 'recurring' ? installment : opening,
+        maxCap,
+        skipIfMuted,
+        timezone,
+        notes,
+      ]
+    );
+    const account = accRes.rows[0];
+    const now = new Date();
+    let cycle;
+    if (accountType === 'recurring') {
+      const period = currentPeriod(now, timezone);
+      const due = schedule.schedule_kind === 'day_of_month'
+        ? dueDateForDayOfMonth(now, timezone, schedule.day_of_month)
+        : localDateString(now, timezone);
+      cycle = await insertReminderCycle(client, {
+        tenantId,
+        account,
+        totalAmount: installment,
+        periodStart: period.start,
+        periodEnd: period.end,
+        dueDate: due,
+      });
+    } else {
+      cycle = await insertReminderCycle(client, {
+        tenantId,
+        account,
+        totalAmount: opening,
+        dueDate: localDateString(now, timezone),
+      });
+    }
+    await client.query('COMMIT');
+    return { account, cycle };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err?.code === '23505') {
+      throw new Error('This phone already has a reminder account of that type.');
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function listReminderAccounts(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const result = await pool.query(
+    `
+    SELECT a.*,
+      c.id AS open_cycle_id,
+      c.status AS cycle_status,
+      c.total_amount AS cycle_total,
+      c.remaining_amount AS cycle_remaining,
+      c.due_date AS cycle_due_date,
+      c.next_remind_at,
+      c.reminders_sent_count,
+      c.last_reminded_at,
+      c.period_start,
+      c.period_end,
+      c.paid_at
+    FROM reminder_accounts a
+    LEFT JOIN LATERAL (
+      SELECT *
+      FROM reminder_cycles
+      WHERE account_id = a.id
+      ORDER BY
+        CASE WHEN status IN ('pending','partial') THEN 0 ELSE 1 END,
+        created_at DESC
+      LIMIT 1
+    ) c ON TRUE
+    WHERE a.tenant_id = $1
+    ORDER BY a.created_at DESC
+    `,
+    [tenantId]
+  );
+  return result.rows;
+}
+
+export async function getReminderAccount(tenantId, accountId) {
+  const pool = await getPool();
+  if (!pool || !tenantId || !accountId) return null;
+  const result = await pool.query(
+    `SELECT * FROM reminder_accounts WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+    [tenantId, accountId]
+  );
+  return result.rows[0] || null;
+}
+
+export async function updateReminderAccount(tenantId, accountId, patch = {}) {
+  const current = await getReminderAccount(tenantId, accountId);
+  if (!current) throw new Error('Reminder account not found.');
+  const name = patch.name !== undefined ? String(patch.name || '').trim() : current.name;
+  if (!name) throw new Error('Customer name is required.');
+  const phone = patch.phone !== undefined ? normalizeMutedPhone(patch.phone) : current.phone;
+  if (!phone) throw new Error('Enter a valid phone number.');
+  const schedule = patch.schedule_kind || patch.day_of_month || patch.interval_days || patch.dayOfMonth || patch.intervalDays
+    ? parseSchedule({ ...current, ...patch })
+    : {
+        schedule_kind: current.schedule_kind,
+        day_of_month: current.day_of_month,
+        interval_days: current.interval_days,
+      };
+  const installment = patch.installment_amount !== undefined || patch.installmentAmount !== undefined
+    ? moneyAmount(patch.installment_amount ?? patch.installmentAmount, { allowZero: true })
+    : Number(current.installment_amount);
+  const template = patch.template !== undefined
+    ? String(patch.template || '').trim() || DEFAULT_REMINDER_TEMPLATE
+    : current.template;
+  const maxCap = patch.max_reminders_per_cycle !== undefined || patch.maxRemindersPerCycle !== undefined
+    ? Math.min(60, Math.max(0, Number(patch.max_reminders_per_cycle ?? patch.maxRemindersPerCycle)))
+    : current.max_reminders_per_cycle;
+  const skipIfMuted = patch.skip_if_muted !== undefined || patch.skipIfMuted !== undefined
+    ? patch.skip_if_muted !== false && patch.skipIfMuted !== false
+    : current.skip_if_muted;
+  const timezone = patch.timezone !== undefined
+    ? String(patch.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ
+    : current.timezone;
+  const notes = patch.notes !== undefined ? String(patch.notes || '').trim() || null : current.notes;
+  const pool = await getPool();
+  const result = await pool.query(
+    `
+    UPDATE reminder_accounts
+    SET name = $3, phone = $4, template = $5, schedule_kind = $6,
+        day_of_month = $7, interval_days = $8, installment_amount = $9,
+        max_reminders_per_cycle = $10, skip_if_muted = $11, timezone = $12,
+        notes = $13, updated_at = NOW()
+    WHERE tenant_id = $1 AND id = $2
+    RETURNING *
+    `,
+    [
+      tenantId,
+      accountId,
+      name,
+      phone,
+      template,
+      schedule.schedule_kind,
+      schedule.day_of_month,
+      schedule.interval_days,
+      installment,
+      maxCap,
+      skipIfMuted,
+      timezone,
+      notes,
+    ]
+  );
+  return result.rows[0];
+}
+
+export async function setReminderAccountActive(tenantId, accountId, isActive) {
+  const pool = await getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const acc = await client.query(
+      `
+      UPDATE reminder_accounts
+      SET is_active = $3, updated_at = NOW()
+      WHERE tenant_id = $1 AND id = $2
+      RETURNING *
+      `,
+      [tenantId, accountId, Boolean(isActive)]
+    );
+    if (!acc.rows[0]) throw new Error('Reminder account not found.');
+    if (!isActive) {
+      await client.query(
+        `
+        UPDATE reminder_cycles
+        SET next_remind_at = NULL, claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+        WHERE account_id = $1 AND status IN ('pending','partial')
+        `,
+        [accountId]
+      );
+    } else {
+      const account = acc.rows[0];
+      const open = await client.query(
+        `
+        SELECT * FROM reminder_cycles
+        WHERE account_id = $1 AND status IN ('pending','partial')
+        ORDER BY created_at DESC
+        `,
+        [accountId]
+      );
+      for (const cycle of open.rows) {
+        const nextAt = computeInitialRemindAt(account, cycle.due_date);
+        await client.query(
+          `
+          UPDATE reminder_cycles
+          SET next_remind_at = $2, claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+          WHERE id = $1
+          `,
+          [cycle.id, nextAt]
+        );
+      }
+    }
+    await client.query('COMMIT');
+    return acc.rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteReminderAccount(tenantId, accountId) {
+  const pool = await getPool();
+  const result = await pool.query(
+    `DELETE FROM reminder_accounts WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+    [tenantId, accountId]
+  );
+  if (!result.rows[0]) throw new Error('Reminder account not found.');
+  return { ok: true, id: accountId };
+}
+
+export async function listReminderCycles(tenantId, { accountId, limit = 50 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const params = [tenantId];
+  let sql = `SELECT * FROM reminder_cycles WHERE tenant_id = $1`;
+  if (accountId) {
+    params.push(accountId);
+    sql += ` AND account_id = $2`;
+  }
+  params.push(Math.min(Number(limit) || 50, 200));
+  sql += ` ORDER BY created_at DESC LIMIT $${params.length}`;
+  const result = await pool.query(sql, params);
+  return result.rows;
+}
+
+export async function getReminderCycleWithAccount(tenantId, cycleId) {
+  const pool = await getPool();
+  if (!pool || !cycleId) return null;
+  const result = await pool.query(
+    `
+    SELECT c.*, to_jsonb(a.*) AS account
+    FROM reminder_cycles c
+    JOIN reminder_accounts a ON a.id = c.account_id
+    WHERE c.id = $1 AND ($2::uuid IS NULL OR c.tenant_id = $2)
+    LIMIT 1
+    `,
+    [cycleId, tenantId || null]
+  );
+  return result.rows[0] || null;
+}
+
+export async function listReminderPayments(tenantId, { accountId, cycleId, limit = 100 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const params = [tenantId];
+  let sql = `SELECT * FROM reminder_payments WHERE tenant_id = $1`;
+  if (accountId) {
+    params.push(accountId);
+    sql += ` AND account_id = $${params.length}`;
+  }
+  if (cycleId) {
+    params.push(cycleId);
+    sql += ` AND cycle_id = $${params.length}`;
+  }
+  params.push(Math.min(Number(limit) || 100, 500));
+  sql += ` ORDER BY recorded_at DESC LIMIT $${params.length}`;
+  const result = await pool.query(sql, params);
+  return result.rows;
+}
+
+export async function listReminderSendLogs(tenantId, { accountId, cycleId, limit = 100 } = {}) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return [];
+  const params = [tenantId];
+  let sql = `SELECT * FROM reminder_send_logs WHERE tenant_id = $1`;
+  if (accountId) {
+    params.push(accountId);
+    sql += ` AND account_id = $${params.length}`;
+  }
+  if (cycleId) {
+    params.push(cycleId);
+    sql += ` AND cycle_id = $${params.length}`;
+  }
+  params.push(Math.min(Number(limit) || 100, 500));
+  sql += ` ORDER BY queued_at DESC LIMIT $${params.length}`;
+  const result = await pool.query(sql, params);
+  return result.rows;
+}
+
+export async function recordReminderPayment(tenantId, cycleId, {
+  amount,
+  method = null,
+  note = null,
+  markPaid = false,
+} = {}) {
+  const pool = await getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `
+      SELECT c.*, to_jsonb(a.*) AS account
+      FROM reminder_cycles c
+      JOIN reminder_accounts a ON a.id = c.account_id
+      WHERE c.id = $1 AND c.tenant_id = $2
+      FOR UPDATE OF c
+      `,
+      [cycleId, tenantId]
+    );
+    const cycle = found.rows[0];
+    if (!cycle) throw new Error('Cycle not found.');
+    if (!['pending', 'partial'].includes(cycle.status)) {
+      throw new Error('This cycle is already closed.');
+    }
+    const remaining = moneyAmount(cycle.remaining_amount, { allowZero: true });
+    let pay = markPaid && (amount == null || amount === '')
+      ? remaining
+      : moneyAmount(amount);
+    if (pay > remaining) pay = remaining;
+    if (pay <= 0) throw new Error('Nothing left to pay on this cycle.');
+    const nextRemaining = Math.round((remaining - pay) * 100) / 100;
+    const statusAfter = nextRemaining <= 0 ? 'paid' : 'partial';
+    await client.query(
+      `
+      UPDATE reminder_cycles
+      SET remaining_amount = $2,
+          status = $3,
+          paid_at = CASE WHEN $3 = 'paid' THEN NOW() ELSE paid_at END,
+          next_remind_at = CASE WHEN $3 = 'paid' THEN NULL ELSE next_remind_at END,
+          claimed_at = CASE WHEN $3 = 'paid' THEN NULL ELSE claimed_at END,
+          claimed_by = CASE WHEN $3 = 'paid' THEN NULL ELSE claimed_by END,
+          updated_at = NOW()
+      WHERE id = $1
+      `,
+      [cycleId, nextRemaining, statusAfter]
+    );
+    const payRes = await client.query(
+      `
+      INSERT INTO reminder_payments (
+        tenant_id, account_id, cycle_id, amount, method, note, remaining_after, status_after
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      RETURNING *
+      `,
+      [
+        tenantId,
+        cycle.account_id,
+        cycleId,
+        pay,
+        method ? String(method).trim() || null : null,
+        note ? String(note).trim() || null : null,
+        nextRemaining,
+        statusAfter,
+      ]
+    );
+    const updated = await client.query(`SELECT * FROM reminder_cycles WHERE id = $1`, [cycleId]);
+    await client.query('COMMIT');
+    return { payment: payRes.rows[0], cycle: updated.rows[0] };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function topUpReminderCycle(tenantId, cycleId, amount) {
+  const add = moneyAmount(amount);
+  const pool = await getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `
+      SELECT c.*, a.account_type
+      FROM reminder_cycles c
+      JOIN reminder_accounts a ON a.id = c.account_id
+      WHERE c.id = $1 AND c.tenant_id = $2
+      FOR UPDATE OF c
+      `,
+      [cycleId, tenantId]
+    );
+    const cycle = found.rows[0];
+    if (!cycle) throw new Error('Cycle not found.');
+    if (cycle.account_type !== 'udhaar') {
+      throw new Error('Top-up is only for Udhaar (balance) accounts.');
+    }
+    if (!['pending', 'partial'].includes(cycle.status)) {
+      throw new Error('Open a new Udhaar account cycle before adding credit. This cycle is closed.');
+    }
+    const total = moneyAmount(cycle.total_amount, { allowZero: true }) + add;
+    const remaining = moneyAmount(cycle.remaining_amount, { allowZero: true }) + add;
+    const status = remaining <= 0 ? 'paid' : remaining < total ? 'partial' : 'pending';
+    const result = await client.query(
+      `
+      UPDATE reminder_cycles
+      SET total_amount = $2,
+          remaining_amount = $3,
+          status = $4,
+          paid_at = CASE WHEN $4 = 'paid' THEN NOW() ELSE paid_at END,
+          next_remind_at = CASE WHEN $4 = 'paid' THEN NULL ELSE next_remind_at END,
+          updated_at = NOW()
+      WHERE id = $1
+      RETURNING *
+      `,
+      [cycleId, total, remaining, status]
+    );
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function cancelReminderCycle(tenantId, cycleId) {
+  const pool = await getPool();
+  const result = await pool.query(
+    `
+    UPDATE reminder_cycles
+    SET status = 'cancelled',
+        cancelled_at = NOW(),
+        next_remind_at = NULL,
+        claimed_at = NULL,
+        claimed_by = NULL,
+        updated_at = NOW()
+    WHERE id = $1 AND tenant_id = $2 AND status IN ('pending','partial')
+    RETURNING *
+    `,
+    [cycleId, tenantId]
+  );
+  if (!result.rows[0]) throw new Error('Open cycle not found.');
+  return result.rows[0];
+}
+
+export async function reminderSummary(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) {
+    return { accounts: 0, openCycles: 0, dueNow: 0, paidThisMonth: 0 };
+  }
+  const result = await pool.query(
+    `
+    SELECT
+      (SELECT COUNT(*) FROM reminder_accounts WHERE tenant_id = $1) AS accounts,
+      (SELECT COUNT(*) FROM reminder_cycles WHERE tenant_id = $1 AND status IN ('pending','partial')) AS open_cycles,
+      (SELECT COUNT(*) FROM reminder_cycles
+        WHERE tenant_id = $1 AND status IN ('pending','partial')
+          AND next_remind_at IS NOT NULL AND next_remind_at <= NOW()) AS due_now,
+      (SELECT COUNT(*) FROM reminder_cycles
+        WHERE tenant_id = $1 AND status = 'paid' AND paid_at >= date_trunc('month', NOW())) AS paid_this_month
+    `,
+    [tenantId]
+  );
+  const row = result.rows[0] || {};
+  return {
+    accounts: Number(row.accounts) || 0,
+    openCycles: Number(row.open_cycles) || 0,
+    dueNow: Number(row.due_now) || 0,
+    paidThisMonth: Number(row.paid_this_month) || 0,
+  };
+}
+
+export async function ensureCurrentRecurringCycles() {
+  const pool = await getPool();
+  if (!pool) return 0;
+  const accounts = await pool.query(
+    `
+    SELECT a.*
+    FROM reminder_accounts a
+    JOIN tenants t ON t.id = a.tenant_id
+    WHERE a.account_type = 'recurring'
+      AND a.is_active = TRUE
+      AND t.is_active = TRUE
+      AND t.reminders_enabled = TRUE
+    `
+  );
+  let created = 0;
+  for (const account of accounts.rows) {
+    const period = currentPeriod(new Date(), account.timezone || DEFAULT_REMINDER_TZ);
+    const existing = await pool.query(
+      `
+      SELECT id FROM reminder_cycles
+      WHERE account_id = $1 AND period_start = $2
+      LIMIT 1
+      `,
+      [account.id, period.start]
+    );
+    if (existing.rows[0]) continue;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const due = dueDateForDayOfMonth(new Date(), account.timezone, account.day_of_month || 1);
+      await insertReminderCycle(client, {
+        tenantId: account.tenant_id,
+        account,
+        totalAmount: account.installment_amount,
+        periodStart: period.start,
+        periodEnd: period.end,
+        dueDate: account.schedule_kind === 'day_of_month' ? due : localDateString(new Date(), account.timezone),
+      });
+      await client.query('COMMIT');
+      created += 1;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (err?.code !== '23505') {
+        console.warn('recurring cycle rollover skipped:', err?.message || err);
+      }
+    } finally {
+      client.release();
+    }
+  }
+  return created;
+}
+
+export async function recoverStaleReminderClaims() {
+  const pool = await getPool();
+  if (!pool) return { logs: 0, cycles: 0 };
+  const logs = await pool.query(
+    `
+    UPDATE reminder_send_logs
+    SET status = 'skipped',
+        skip_reason = 'stale_claim',
+        finished_at = NOW()
+    WHERE status = 'queued'
+      AND queued_at < NOW() - INTERVAL '10 minutes'
+    `
+  );
+  const cycles = await pool.query(
+    `
+    UPDATE reminder_cycles
+    SET claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+    WHERE claimed_at IS NOT NULL
+      AND claimed_at < NOW() - INTERVAL '10 minutes'
+    `
+  );
+  return { logs: logs.rowCount || 0, cycles: cycles.rowCount || 0 };
+}
+
+export async function claimDueReminderCycles({ limit = 20, workerId } = {}) {
+  const pool = await getPool();
+  if (!pool) return [];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const due = await client.query(
+      `
+      SELECT c.id
+      FROM reminder_cycles c
+      JOIN reminder_accounts a ON a.id = c.account_id
+      JOIN tenants t ON t.id = c.tenant_id
+      WHERE c.status IN ('pending', 'partial')
+        AND c.next_remind_at IS NOT NULL
+        AND c.next_remind_at <= NOW()
+        AND c.claimed_at IS NULL
+        AND a.is_active = TRUE
+        AND t.is_active = TRUE
+        AND t.reminders_enabled = TRUE
+      ORDER BY c.next_remind_at ASC
+      FOR UPDATE OF c SKIP LOCKED
+      LIMIT $1
+      `,
+      [Math.min(Number(limit) || 20, 50)]
+    );
+    if (!due.rows.length) {
+      await client.query('COMMIT');
+      return [];
+    }
+    const ids = due.rows.map((r) => r.id);
+    const updated = await client.query(
+      `
+      UPDATE reminder_cycles
+      SET claimed_at = NOW(), claimed_by = $2, updated_at = NOW()
+      WHERE id = ANY($1::uuid[])
+      RETURNING *
+      `,
+      [ids, workerId || `reminder:${process.pid}`]
+    );
+    await client.query('COMMIT');
+    return updated.rows;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function clearReminderClaim(cycleId) {
+  const pool = await getPool();
+  if (!pool || !cycleId) return;
+  await pool.query(
+    `
+    UPDATE reminder_cycles
+    SET claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+    WHERE id = $1
+    `,
+    [cycleId]
+  );
+}
+
+export async function setCycleNextRemindAt(cycleId, nextAt) {
+  const pool = await getPool();
+  await pool.query(
+    `
+    UPDATE reminder_cycles
+    SET next_remind_at = $2, claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
+    WHERE id = $1
+    `,
+    [cycleId, nextAt]
+  );
+}
+
+export async function insertReminderSendLog({
+  tenantId,
+  accountId,
+  cycleId,
+  scheduledSlot,
+  status = 'queued',
+  skipReason = null,
+  error = null,
+  messagePreview = null,
+}) {
+  const pool = await getPool();
+  try {
+    const result = await pool.query(
+      `
+      INSERT INTO reminder_send_logs (
+        tenant_id, account_id, cycle_id, scheduled_slot, status, skip_reason, error, message_preview,
+        finished_at
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $5 = 'queued' THEN NULL ELSE NOW() END)
+      RETURNING *
+      `,
+      [tenantId, accountId, cycleId, scheduledSlot, status, skipReason, error, messagePreview]
+    );
+    return { row: result.rows[0], inserted: true };
+  } catch (err) {
+    if (err?.code === '23505') return { row: null, inserted: false };
+    throw err;
+  }
+}
+
+export async function finishReminderSendLog(logId, { status, skipReason = null, error = null }) {
+  const pool = await getPool();
+  await pool.query(
+    `
+    UPDATE reminder_send_logs
+    SET status = $2, skip_reason = $3, error = $4, finished_at = NOW()
+    WHERE id = $1
+    `,
+    [logId, status, skipReason, error]
+  );
+}
+
+export async function markReminderCycleSent(cycleId, account, now = new Date()) {
+  const pool = await getPool();
+  const nextAt = computeNextRemindAt(account, { now, afterSuccessfulSend: true });
+  await pool.query(
+    `
+    UPDATE reminder_cycles
+    SET reminders_sent_count = COALESCE(reminders_sent_count, 0) + 1,
+        last_reminded_at = NOW(),
+        next_remind_at = $2,
+        claimed_at = NULL,
+        claimed_by = NULL,
+        updated_at = NOW()
+    WHERE id = $1
+    `,
+    [cycleId, nextAt]
+  );
 }
 
 export class QuotaExceededError extends Error {

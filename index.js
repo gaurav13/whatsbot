@@ -21,6 +21,7 @@ import {
 import { pushTenantWelcome } from './whatsappHandler.js';
 import { redactSecrets } from './whatsappSend.js';
 import { startBillingScheduler } from './billingScheduler.js';
+import { startReminderScheduler } from './reminderScheduler.js';
 import { setDemoWhatsAppTrigger } from './demoProfiles.js';
 
 const bootAiConfig = loadAiConfig();
@@ -102,6 +103,7 @@ const platform = await initDatabase()
   });
 
 startBillingScheduler();
+startReminderScheduler();
 
 if (platform?.id) {
   platformTenantId = platform.id;

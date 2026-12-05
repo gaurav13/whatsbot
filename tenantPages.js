@@ -1,5 +1,6 @@
 import { TENANT_AI_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
 import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
+import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
 function escapeHtml(value) {
   return String(value || '')
@@ -16,6 +17,7 @@ const shell = (title, body) => `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
   <style>
+    ${SLIM_SCROLLBAR_CSS}
     :root { --bg:#0f1720; --card:#17212b; --text:#e8eef4; --muted:#93a4b5; --line:#2a3b4c; --accent:#2563eb; --ok:#25d366; --danger:#ff8e9a; }
     * { box-sizing: border-box; }
     body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#1d3a2b 0%,transparent 42%),var(--bg); color:var(--text); min-height:100vh; }
@@ -67,20 +69,24 @@ const shell = (title, body) => `<!doctype html>
     @media (max-width:720px) { .qr-row { grid-template-columns: 1fr; } }
     .toggle { display:flex; align-items:center; gap:10px; color:var(--text); font-weight:650; margin:8px 0 14px; }
     .toggle input { width:auto; }
-    .opt-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:#0e1620; }
+    .opt-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:#0e1620; min-width:0; max-width:100%; }
     .opt-card h3 { margin:0 0 8px; font-size:.95rem; color:#9fd4ff; }
-    .pick-list { max-height:180px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; }
+    .pick-list { max-height:180px; overflow-x:hidden; overflow-y:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; min-width:0; max-width:100%; }
+    #bulkContactsList { min-width:0; max-width:100%; overflow-x:hidden; }
     #muteWaNumbersList { max-height:150px; }
-    .bulk-grid { display:grid; grid-template-columns: 1.15fr .85fr; gap:12px; align-items:start; margin-bottom:12px; }
-    @media (max-width:720px) { .bulk-grid { grid-template-columns: 1fr; } }
+    .bulk-grid { display:grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap:12px; align-items:start; margin-bottom:12px; max-width:100%; min-width:0; }
+    @media (max-width:720px) { .bulk-grid { grid-template-columns: minmax(0, 1fr); } }
     .subtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
     .subtabs button { background:#182433; color:var(--muted); box-shadow:none; padding:7px 11px; font-size:.82rem; }
     .subtabs button.active { background:var(--accent); color:#fff; }
+    .src-panel { min-width:0; max-width:100%; }
     .src-panel[hidden] { display:none !important; }
-    #bulkSelectedList { max-height:240px; overflow:auto; }
-    .pick-item { display:flex; gap:10px; align-items:flex-start; padding:8px 2px; border-bottom:1px solid #223344; font-size:.9rem; }
+    #bulkSelectedList { max-height:240px; overflow-x:hidden; overflow-y:auto; min-width:0; max-width:100%; }
+    .pick-item { display:flex; gap:10px; align-items:flex-start; padding:8px 2px; border-bottom:1px solid #223344; font-size:.9rem; min-width:0; max-width:100%; }
     .pick-item:last-child { border-bottom:0; }
-    .pick-item input { width:auto; margin-top:3px; }
+    .pick-item input { width:auto; flex:0 0 auto; margin-top:3px; }
+    .pick-item > span { flex:1 1 auto; min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
+    .pick-item strong, .pick-item .sub { display:block; min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
     .pick-item .sub { margin:2px 0 0; font-size:.8rem; }
     .sel-item { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); font-size:.92rem; }
     .sel-item button { padding:6px 10px; font-size:.8rem; background:#3a2430; }
@@ -92,6 +98,19 @@ const shell = (title, body) => `<!doctype html>
     .log-err { color:var(--danger); }
     details.hist { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#0e1620; }
     details.hist summary { cursor:pointer; font-weight:650; }
+    .rem-stats { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 14px; }
+    .rem-stat { flex:1 1 140px; min-width:0; max-width:100%; }
+    .rem-actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .rem-actions button { padding:6px 9px; font-size:.75rem; }
+    .pill.partial { background:#1e3a5f; color:#93c5fd; }
+    .pill.idle { background:#243142; color:var(--muted); }
+    .modal { position:fixed; inset:0; background:rgba(4,10,18,.72); display:grid; place-items:center; padding:16px; z-index:40; }
+    .modal[hidden] { display:none !important; }
+    .modal-card { width:min(560px,100%); max-height:90vh; overflow-x:hidden; overflow-y:auto; background:#121b25; border:1px solid var(--line); border-radius:16px; padding:18px; min-width:0; }
+    .modal-card h2 { margin:0 0 8px; font-size:1.08rem; }
+    #remTableWrap { min-width:0; max-width:100%; }
+    #remTable td, #remTable th { overflow-wrap:anywhere; word-break:break-word; }
+    #remPreview { white-space:pre-wrap; min-height:0; }
   </style>
 </head>
 <body>${body}</body>
@@ -170,6 +189,7 @@ export function tenantDashboardPage() {
         <button type="button" data-tab="whatsapp">WhatsApp</button>
         <button type="button" data-tab="bulk" id="tabBulk" hidden>Bulk Messaging</button>
         <button type="button" data-tab="mute" id="tabMute">Bot Off Numbers</button>
+        <button type="button" data-tab="reminders" id="tabReminders" hidden>Reminders &amp; Udhaar</button>
         <button type="button" data-tab="leads">Leads &amp; Logs</button>
       </nav>
 
@@ -393,6 +413,108 @@ export function tenantDashboardPage() {
       </div>
       </div>
 
+      <div class="tab-panel" id="panel-reminders" hidden>
+      <div class="card">
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Reminders &amp; Udhaar</h2>
+        <p class="meta">Track monthly dues and running balances. Marking a cycle <strong>Paid</strong> stops reminders for that due immediately.</p>
+        <div class="banner warn" id="remOfflineBanner" hidden>WhatsApp is disconnected. Reminders are waiting and will send after you link WhatsApp.</div>
+        <div class="rem-stats">
+          <div class="bulk-stat rem-stat">Accounts <strong id="remStatAccounts">0</strong></div>
+          <div class="bulk-stat rem-stat">Pending / partial <strong id="remStatOpen">0</strong></div>
+          <div class="bulk-stat rem-stat">Remaining due <strong id="remStatRemaining">₹0</strong></div>
+          <div class="bulk-stat rem-stat">Waiting to send <strong id="remStatDue">0</strong></div>
+        </div>
+        <div class="row" style="margin-top:0">
+          <button id="remAddBtn" type="button">Add account</button>
+          <button id="remRefreshBtn" class="secondary" type="button">Refresh</button>
+        </div>
+        <p class="meta" id="remStatus"></p>
+        <div class="table-wrap" id="remTableWrap" style="margin-top:12px">
+          <table id="remTable">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Type</th>
+                <th>Remaining</th>
+                <th>Status</th>
+                <th>Next reminder</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="remBody">
+              <tr><td colspan="6" class="meta">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      </div>
+      <div class="modal" id="remModal" hidden>
+        <div class="modal-card">
+          <h2 id="remModalTitle">Add reminder account</h2>
+          <p class="meta" id="remModalStatus"></p>
+          <label>Customer name</label>
+          <input id="remName" placeholder="Ravi Kumar" />
+          <label>WhatsApp number</label>
+          <input id="remPhone" type="tel" placeholder="9876543210" />
+          <label>Type</label>
+          <select id="remType">
+            <option value="recurring">Recurring monthly</option>
+            <option value="udhaar">Udhaar / running balance</option>
+          </select>
+          <label id="remAmountLabel">Monthly installment (₹)</label>
+          <input id="remAmount" type="number" min="0.01" step="0.01" placeholder="2000" />
+          <div id="remDayWrap">
+            <label>Remind on this day of each month (1–31)</label>
+            <input id="remDay" type="number" min="1" max="31" value="8" />
+          </div>
+          <div id="remIntervalWrap" hidden>
+            <label>Remind every N days while unpaid</label>
+            <input id="remInterval" type="number" min="1" max="90" value="3" />
+          </div>
+          <label>Message template</label>
+          <textarea id="remTemplate" style="min-height:88px">Hi {name}, this is a reminder that ₹{remaining} is pending (due {due_date}). Please pay at your earliest convenience.</textarea>
+          <p class="meta">Placeholders: {name} {amount} {remaining} {due_date} {period}</p>
+          <div class="opt-card" style="margin-top:8px">
+            <h3>Preview</h3>
+            <p class="meta" id="remPreview"></p>
+          </div>
+          <label>Max reminders per cycle</label>
+          <input id="remMax" type="number" min="0" max="60" value="8" />
+          <label class="toggle"><input id="remSkipMuted" type="checkbox" checked /> Skip numbers on Bot Off list</label>
+          <div class="row">
+            <button id="remSaveBtn" type="button">Save account</button>
+            <button id="remModalClose" class="secondary" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal" id="remPayModal" hidden>
+        <div class="modal-card">
+          <h2 id="remPayTitle">Record payment</h2>
+          <p class="meta" id="remPayHint"></p>
+          <label>Amount (₹)</label>
+          <input id="remPayAmount" type="number" min="0.01" step="0.01" />
+          <label>Method (optional)</label>
+          <input id="remPayMethod" placeholder="UPI, cash, bank…" />
+          <label>Note (optional)</label>
+          <input id="remPayNote" placeholder="Short note" />
+          <p class="meta" id="remPayStatus"></p>
+          <div class="row">
+            <button id="remPaySave" type="button">Save</button>
+            <button id="remPayClose" class="secondary" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal" id="remHistModal" hidden>
+        <div class="modal-card">
+          <h2 id="remHistTitle">History</h2>
+          <p class="meta" id="remHistMeta"></p>
+          <div id="remHistBody"></div>
+          <div class="row">
+            <button id="remHistClose" class="secondary" type="button">Close</button>
+          </div>
+        </div>
+      </div>
+
       <div class="tab-panel" id="panel-leads" hidden>
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Leads</h2>
@@ -422,10 +544,11 @@ export function tenantDashboardPage() {
     <script>
       let currentDashTab = 'setup';
       function showDashTab(id) {
-        const allowed = ['setup', 'whatsapp', 'bulk', 'mute', 'leads'];
+        const allowed = ['setup', 'whatsapp', 'bulk', 'mute', 'reminders', 'leads'];
         let tab = allowed.includes(id) ? id : 'setup';
         if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = 'setup';
         if (tab === 'mute' && document.getElementById('tabMute')?.hidden) tab = 'setup';
+        if (tab === 'reminders' && document.getElementById('tabReminders')?.hidden) tab = 'setup';
         currentDashTab = tab;
         document.querySelectorAll('.tab-panel').forEach((panel) => {
           panel.hidden = panel.id !== 'panel-' + tab;
@@ -434,6 +557,7 @@ export function tenantDashboardPage() {
           btn.classList.toggle('active', btn.dataset.tab === tab);
         });
         try { history.replaceState(null, '', '#' + tab); } catch (e) {}
+        if (tab === 'reminders') loadReminders();
       }
       document.getElementById('dashTabs').onclick = (e) => {
         const btn = e.target.closest('button[data-tab]');
@@ -553,6 +677,13 @@ export function tenantDashboardPage() {
           muteWaCard.hidden = false;
           loadMuted();
           loadMuteWaNumbers();
+        }
+        const tabReminders = document.getElementById('tabReminders');
+        tabReminders.hidden = t.reminders_enabled !== true;
+        if (t.reminders_enabled === true) {
+          loadReminders();
+        } else if (currentDashTab === 'reminders') {
+          showDashTab('setup');
         }
         const hashTab = (location.hash || '').replace(/^#/, '');
         showDashTab(hashTab || currentDashTab || 'setup');
@@ -1516,6 +1647,350 @@ export function tenantDashboardPage() {
           status.className = 'meta';
         }
       };
+
+      const REM_DEFAULT_TPL = 'Hi {name}, this is a reminder that ₹{remaining} is pending (due {due_date}). Please pay at your earliest convenience.';
+      let remAccounts = [];
+      let remEditId = null;
+      let remPayCycleId = null;
+      let remPayKind = 'pay';
+
+      function remMoney(value) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return '₹0.00';
+        return '₹' + n.toFixed(2);
+      }
+
+      function remPreviewText() {
+        const name = document.getElementById('remName').value.trim() || 'Ravi';
+        const amount = document.getElementById('remAmount').value || '2000';
+        let text = document.getElementById('remTemplate').value || REM_DEFAULT_TPL;
+        const map = {
+          name: name,
+          amount: Number(amount).toFixed(2),
+          remaining: Number(amount).toFixed(2),
+          due_date: '2026-12-08',
+          period: 'Dec 2026'
+        };
+        return text.replace(/\{\s*(name|amount|remaining|due_date|period)\s*\}/gi, function (_, key) {
+          return map[String(key).toLowerCase()] || '';
+        });
+      }
+
+      function remSyncTypeFields() {
+        const udhaar = document.getElementById('remType').value === 'udhaar';
+        document.getElementById('remAmountLabel').textContent = udhaar ? 'Opening / current balance (₹)' : 'Monthly installment (₹)';
+        document.getElementById('remDayWrap').hidden = udhaar;
+        document.getElementById('remIntervalWrap').hidden = !udhaar;
+        document.getElementById('remPreview').textContent = remPreviewText();
+      }
+
+      function remStatusPill(row) {
+        if (row.is_active === false) return '<span class="pill idle">Paused</span>';
+        const st = row.cycle_status || '';
+        if (st === 'paid') return '<span class="pill ok">Paid</span>';
+        if (st === 'partial') return '<span class="pill partial">Partial</span>';
+        if (st === 'cancelled') return '<span class="pill idle">Cancelled</span>';
+        if (st === 'pending') return '<span class="pill warn">Pending</span>';
+        return '<span class="pill idle">—</span>';
+      }
+
+      function remNextLabel(row) {
+        if (row.is_active === false) return 'Paused';
+        if (row.cycle_status === 'paid') return 'Stopped — Paid';
+        if (row.cycle_status === 'cancelled') return 'Cancelled';
+        if (!row.next_remind_at) return 'Not scheduled';
+        try {
+          return new Date(row.next_remind_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+        } catch (e) {
+          return String(row.next_remind_at);
+        }
+      }
+
+      function remHideRemindersUi() {
+        document.getElementById('tabReminders').hidden = true;
+        document.getElementById('remModal').hidden = true;
+        document.getElementById('remPayModal').hidden = true;
+        document.getElementById('remHistModal').hidden = true;
+        if (currentDashTab === 'reminders') showDashTab('setup');
+      }
+
+      function renderReminders(data) {
+        remAccounts = data.accounts || [];
+        const summary = data.summary || {};
+        document.getElementById('remStatAccounts').textContent = String(summary.accounts || remAccounts.length || 0);
+        document.getElementById('remStatOpen').textContent = String(summary.openCycles || 0);
+        const remaining = remAccounts.reduce(function (sum, row) {
+          if (row.cycle_status === 'pending' || row.cycle_status === 'partial') {
+            return sum + (Number(row.cycle_remaining) || 0);
+          }
+          return sum;
+        }, 0);
+        document.getElementById('remStatRemaining').textContent = remMoney(remaining);
+        document.getElementById('remStatDue').textContent = String(summary.waitingOffline || summary.dueNow || 0);
+        const banner = document.getElementById('remOfflineBanner');
+        banner.hidden = !(summary.waitingOffline > 0 || summary.whatsappConnected === false && summary.dueNow > 0);
+        const body = document.getElementById('remBody');
+        if (!remAccounts.length) {
+          body.innerHTML = '<tr><td colspan="6" class="meta">No reminder accounts yet. Add a monthly or Udhaar account to start.</td></tr>';
+          return;
+        }
+        body.innerHTML = remAccounts.map(function (row) {
+          const cycleId = row.open_cycle_id || '';
+          const open = cycleId && (row.cycle_status === 'pending' || row.cycle_status === 'partial');
+          const last = row.last_reminded_at
+            ? '<div class="sub meta">Last sent ' + htmlEsc(new Date(row.last_reminded_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) + '</div>'
+            : '';
+          const type = row.account_type === 'udhaar' ? 'Udhaar' : 'Recurring';
+          const pauseLabel = row.is_active === false ? 'Resume' : 'Pause';
+          const pauseAct = row.is_active === false ? 'resume' : 'pause';
+          const paidBtn = open ? '<button type="button" data-rem="paid" data-cycle="' + htmlEsc(cycleId) + '">Mark Paid</button>' : '';
+          const partBtn = open ? '<button type="button" class="secondary" data-rem="partial" data-cycle="' + htmlEsc(cycleId) + '">Partial pay</button>' : '';
+          const topBtn = open && row.account_type === 'udhaar'
+            ? '<button type="button" class="secondary" data-rem="topup" data-cycle="' + htmlEsc(cycleId) + '">Top-up</button>'
+            : '';
+          return '<tr>' +
+            '<td><strong>' + htmlEsc(row.name) + '</strong><div class="sub meta">' + htmlEsc(row.phone) + '</div>' + last + '</td>' +
+            '<td>' + htmlEsc(type) + '</td>' +
+            '<td>' + htmlEsc(open ? remMoney(row.cycle_remaining) : remMoney(row.cycle_remaining || 0)) + '</td>' +
+            '<td>' + remStatusPill(row) + '</td>' +
+            '<td>' + htmlEsc(remNextLabel(row)) + '</td>' +
+            '<td><div class="rem-actions">' + paidBtn + partBtn + topBtn +
+              '<button type="button" class="secondary" data-rem="' + pauseAct + '" data-id="' + htmlEsc(row.id) + '">' + pauseLabel + '</button>' +
+              '<button type="button" class="secondary" data-rem="edit" data-id="' + htmlEsc(row.id) + '">Edit</button>' +
+              '<button type="button" class="secondary" data-rem="hist" data-id="' + htmlEsc(row.id) + '">History</button>' +
+              '<button type="button" class="secondary" data-rem="delete" data-id="' + htmlEsc(row.id) + '">Delete</button>' +
+            '</div></td></tr>';
+        }).join('');
+      }
+
+      async function loadReminders() {
+        const tab = document.getElementById('tabReminders');
+        if (!tab || tab.hidden) return;
+        try {
+          const res = await fetch('/api/tenant/reminders');
+          const data = await res.json();
+          if (res.status === 403) {
+            remHideRemindersUi();
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || 'Could not load reminders');
+          renderReminders(data);
+        } catch (err) {
+          document.getElementById('remStatus').textContent = err.message || 'Could not load reminders';
+        }
+      }
+
+      function openRemModal(account) {
+        remEditId = account ? account.id : null;
+        document.getElementById('remModalTitle').textContent = account ? 'Edit reminder account' : 'Add reminder account';
+        document.getElementById('remModalStatus').textContent = '';
+        document.getElementById('remName').value = account ? account.name : '';
+        document.getElementById('remPhone').value = account ? account.phone : '';
+        document.getElementById('remPhone').disabled = Boolean(account);
+        document.getElementById('remType').value = account && account.account_type === 'udhaar' ? 'udhaar' : 'recurring';
+        document.getElementById('remType').disabled = Boolean(account);
+        document.getElementById('remAmount').value = account
+          ? (account.installment_amount || '')
+          : '';
+        document.getElementById('remDay').value = account && account.day_of_month ? account.day_of_month : 8;
+        document.getElementById('remInterval').value = account && account.interval_days ? account.interval_days : 3;
+        document.getElementById('remTemplate').value = account && account.template ? account.template : REM_DEFAULT_TPL;
+        document.getElementById('remMax').value = account && account.max_reminders_per_cycle != null ? account.max_reminders_per_cycle : 8;
+        document.getElementById('remSkipMuted').checked = account ? account.skip_if_muted !== false : true;
+        remSyncTypeFields();
+        const hideAmt = Boolean(account && account.account_type === 'udhaar');
+        document.getElementById('remAmountLabel').hidden = hideAmt;
+        document.getElementById('remAmount').hidden = hideAmt;
+        document.getElementById('remModal').hidden = false;
+      }
+
+      document.getElementById('remAddBtn').onclick = () => openRemModal(null);
+      document.getElementById('remRefreshBtn').onclick = () => loadReminders();
+      document.getElementById('remType').onchange = remSyncTypeFields;
+      document.getElementById('remName').oninput = remSyncTypeFields;
+      document.getElementById('remAmount').oninput = remSyncTypeFields;
+      document.getElementById('remTemplate').oninput = remSyncTypeFields;
+      document.getElementById('remModalClose').onclick = () => { document.getElementById('remModal').hidden = true; };
+      document.getElementById('remPayClose').onclick = () => { document.getElementById('remPayModal').hidden = true; };
+      document.getElementById('remHistClose').onclick = () => { document.getElementById('remHistModal').hidden = true; };
+      document.getElementById('remModal').onclick = (e) => { if (e.target.id === 'remModal') e.currentTarget.hidden = true; };
+      document.getElementById('remPayModal').onclick = (e) => { if (e.target.id === 'remPayModal') e.currentTarget.hidden = true; };
+      document.getElementById('remHistModal').onclick = (e) => { if (e.target.id === 'remHistModal') e.currentTarget.hidden = true; };
+
+      document.getElementById('remSaveBtn').onclick = async () => {
+        const status = document.getElementById('remModalStatus');
+        const type = document.getElementById('remType').value;
+        const body = {
+          name: document.getElementById('remName').value,
+          phone: document.getElementById('remPhone').value,
+          account_type: type,
+          template: document.getElementById('remTemplate').value,
+          max_reminders_per_cycle: Number(document.getElementById('remMax').value || 8),
+          skip_if_muted: document.getElementById('remSkipMuted').checked
+        };
+        if (type === 'udhaar') {
+          body.amount = Number(document.getElementById('remAmount').value);
+          body.interval_days = Number(document.getElementById('remInterval').value || 3);
+          body.schedule_kind = 'interval_days';
+        } else {
+          body.installment_amount = Number(document.getElementById('remAmount').value);
+          body.day_of_month = Number(document.getElementById('remDay').value || 8);
+          body.schedule_kind = 'day_of_month';
+        }
+        status.textContent = 'Saving…';
+        try {
+          const url = remEditId
+            ? '/api/tenant/reminders/accounts/' + encodeURIComponent(remEditId)
+            : '/api/tenant/reminders/accounts';
+          const res = await fetch(url, {
+            method: remEditId ? 'PATCH' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not save');
+          document.getElementById('remModal').hidden = true;
+          document.getElementById('remStatus').textContent = remEditId ? 'Account updated.' : 'Account added.';
+          document.getElementById('remStatus').className = 'meta ok';
+          loadReminders();
+        } catch (err) {
+          status.textContent = err.message || 'Could not save';
+        }
+      };
+
+      function openPayModal(kind, cycleId) {
+        remPayKind = kind;
+        remPayCycleId = cycleId;
+        document.getElementById('remPayTitle').textContent = kind === 'topup' ? 'Add Udhaar credit' : 'Record partial payment';
+        document.getElementById('remPayHint').textContent = kind === 'topup'
+          ? 'Adds to the open balance. Reminders keep running until the remaining amount is paid.'
+          : 'Reduces remaining due. Reminders continue until remaining is ₹0.';
+        document.getElementById('remPayAmount').value = '';
+        document.getElementById('remPayMethod').value = '';
+        document.getElementById('remPayNote').value = '';
+        document.getElementById('remPayStatus').textContent = '';
+        document.getElementById('remPayModal').hidden = false;
+      }
+
+      document.getElementById('remPaySave').onclick = async () => {
+        const status = document.getElementById('remPayStatus');
+        const amount = Number(document.getElementById('remPayAmount').value);
+        if (!(amount > 0)) {
+          status.textContent = 'Enter an amount greater than zero.';
+          return;
+        }
+        status.textContent = 'Saving…';
+        try {
+          const path = remPayKind === 'topup' ? '/top-up' : '/pay';
+          const res = await fetch('/api/tenant/reminders/cycles/' + encodeURIComponent(remPayCycleId) + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              amount: amount,
+              method: document.getElementById('remPayMethod').value,
+              note: document.getElementById('remPayNote').value
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not save');
+          document.getElementById('remPayModal').hidden = true;
+          document.getElementById('remStatus').textContent = remPayKind === 'topup' ? 'Balance increased.' : 'Partial payment recorded.';
+          document.getElementById('remStatus').className = 'meta ok';
+          loadReminders();
+        } catch (err) {
+          status.textContent = err.message || 'Could not save';
+        }
+      };
+
+      document.getElementById('remBody').onclick = async (e) => {
+        const btn = e.target.closest('button[data-rem]');
+        if (!btn) return;
+        const act = btn.dataset.rem;
+        const id = btn.dataset.id;
+        const cycle = btn.dataset.cycle;
+        const status = document.getElementById('remStatus');
+        try {
+          if (act === 'paid') {
+            if (!confirm('Mark this due as fully paid? Reminders for this cycle will stop immediately.')) return;
+            const res = await fetch('/api/tenant/reminders/cycles/' + encodeURIComponent(cycle) + '/pay', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ markPaid: true })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not mark paid');
+            status.textContent = 'Marked paid. Reminders for this cycle are stopped.';
+            status.className = 'meta ok';
+            loadReminders();
+            return;
+          }
+          if (act === 'partial') return openPayModal('pay', cycle);
+          if (act === 'topup') return openPayModal('topup', cycle);
+          if (act === 'pause' || act === 'resume') {
+            const res = await fetch('/api/tenant/reminders/accounts/' + encodeURIComponent(id) + '/' + act, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not update');
+            status.textContent = act === 'pause' ? 'Reminders paused.' : 'Reminders resumed.';
+            status.className = 'meta ok';
+            loadReminders();
+            return;
+          }
+          if (act === 'delete') {
+            if (!confirm('Delete this reminder account and its history?')) return;
+            const res = await fetch('/api/tenant/reminders/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not delete');
+            status.textContent = 'Account deleted.';
+            status.className = 'meta ok';
+            loadReminders();
+            return;
+          }
+          if (act === 'edit') {
+            const res = await fetch('/api/tenant/reminders/accounts/' + encodeURIComponent(id));
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not load account');
+            openRemModal(data.account);
+            return;
+          }
+          if (act === 'hist') {
+            const res = await fetch('/api/tenant/reminders/accounts/' + encodeURIComponent(id));
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not load history');
+            const acc = data.account || {};
+            document.getElementById('remHistTitle').textContent = (acc.name || 'Account') + ' — history';
+            const cycles = (data.cycles || []).map(function (c) {
+              return '<div class="opt-card"><strong>' + htmlEsc(c.status) + '</strong> · ' +
+                htmlEsc(remMoney(c.remaining_amount)) + ' of ' + htmlEsc(remMoney(c.total_amount)) +
+                '<div class="sub meta">Due ' + htmlEsc(String(c.due_date || '').slice(0, 10)) +
+                (c.next_remind_at ? ' · next ' + htmlEsc(new Date(c.next_remind_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) : ' · no reminder scheduled') +
+                '</div></div>';
+            }).join('') || '<p class="meta">No cycles.</p>';
+            const pays = (data.payments || []).map(function (p) {
+              return '<div>' + htmlEsc(remMoney(p.amount)) + ' · ' + htmlEsc(p.status_after) +
+                (p.method ? ' · ' + htmlEsc(p.method) : '') +
+                '<div class="sub meta">' + htmlEsc(new Date(p.recorded_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) +
+                (p.note ? ' · ' + htmlEsc(p.note) : '') + '</div></div>';
+            }).join('') || '<p class="meta">No payments recorded.</p>';
+            const logs = (data.logs || []).map(function (l) {
+              return '<div class="' + (l.status === 'sent' ? 'log-ok' : l.status === 'failed' ? 'log-err' : '') + '">' +
+                htmlEsc(l.status) + (l.skip_reason ? ' · ' + htmlEsc(l.skip_reason) : '') +
+                (l.error ? ' · ' + htmlEsc(l.error) : '') +
+                '<div class="sub meta">' + htmlEsc(new Date(l.queued_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) + '</div></div>';
+            }).join('') || '<p class="meta">No reminder sends yet.</p>';
+            document.getElementById('remHistBody').innerHTML =
+              '<h3 style="margin:12px 0 6px;font-size:.95rem">Cycles</h3>' + cycles +
+              '<h3 style="margin:14px 0 6px;font-size:.95rem">Payments</h3><div class="log-list">' + pays + '</div>' +
+              '<h3 style="margin:14px 0 6px;font-size:.95rem">Send log</h3><div class="log-list">' + logs + '</div>';
+            document.getElementById('remHistMeta').textContent = acc.phone || '';
+            document.getElementById('remHistModal').hidden = false;
+          }
+        } catch (err) {
+          status.textContent = err.message || 'Action failed';
+          status.className = 'meta';
+        }
+      };
+
+      remSyncTypeFields();
 
       loadMe();
       loadWelcomePreview();

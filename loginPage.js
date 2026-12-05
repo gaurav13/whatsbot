@@ -1,3 +1,5 @@
+import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
+
 export function loginPageHtml(errorMessage = '') {
   const errorBlock = errorMessage
     ? `<div class="error">${escapeHtml(errorMessage)}</div>`
@@ -10,6 +12,7 @@ export function loginPageHtml(errorMessage = '') {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Admin Login — GS AI Solutions</title>
   <style>
+    ${SLIM_SCROLLBAR_CSS}
     :root {
       --bg: #0f1720;
       --card: #17212b;

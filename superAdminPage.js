@@ -1,5 +1,6 @@
 import { TENANT_AI_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
 import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
+import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
 function selectHtml(className, options, selected) {
   const opts = options
@@ -19,6 +20,7 @@ export function superAdminDashboardHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Super Admin — Tenants</title>
   <style>
+    ${SLIM_SCROLLBAR_CSS}
     :root { --bg:#0f1720; --card:#17212b; --text:#e8eef4; --muted:#93a4b5; --line:#2a3b4c; --accent:#2563eb; --ok:#25d366; --warn:#f5c542; --danger:#ff8e9a; }
     * { box-sizing: border-box; }
     body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top right,#1e3a5f 0%,transparent 40%),var(--bg); color:var(--text); min-height:100vh; padding:24px 16px 48px; }
@@ -151,6 +153,13 @@ export function superAdminDashboardHtml() {
         </div>
         <button type="button" id="featMuteBtn" class="feat-enable">Enable Bot Off Numbers</button>
       </div>
+      <div class="feat-row">
+        <div>
+          <strong>Monthly / Udhaar Reminders</strong>
+          <div class="email">Payment reminders and paid/pending tracking. Dashboard tab comes in a later step.</div>
+        </div>
+        <button type="button" id="featRemindersBtn" class="feat-enable">Enable Reminders</button>
+      </div>
       <div class="actions" style="border:0;padding-top:8px;margin-top:4px">
         <button class="secondary" type="button" id="featuresCloseBtn">Close</button>
       </div>
@@ -164,7 +173,8 @@ export function superAdminDashboardHtml() {
     function featureCount(t) {
       return (t.bulk_enabled === true ? 1 : 0) +
         (t.whatsapp_fetch_enabled === true ? 1 : 0) +
-        (t.bot_mute_enabled !== false ? 1 : 0);
+        (t.bot_mute_enabled !== false ? 1 : 0) +
+        (t.reminders_enabled === true ? 1 : 0);
     }
 
     function tenantById(id) {
@@ -183,6 +193,9 @@ export function superAdminDashboardHtml() {
       const muteBtn = document.getElementById('featMuteBtn');
       muteBtn.textContent = t.bot_mute_enabled !== false ? 'Disable Bot Off Numbers' : 'Enable Bot Off Numbers';
       muteBtn.className = t.bot_mute_enabled !== false ? 'feat-disable' : 'feat-enable';
+      const remBtn = document.getElementById('featRemindersBtn');
+      remBtn.textContent = t.reminders_enabled ? 'Disable Reminders' : 'Enable Reminders';
+      remBtn.className = t.reminders_enabled ? 'feat-disable' : 'feat-enable';
     }
 
     function openFeatures(id) {
@@ -399,12 +412,16 @@ export function superAdminDashboardHtml() {
         ? !t.bulk_enabled
         : kind === 'mute'
           ? t.bot_mute_enabled === false
-          : !t.whatsapp_fetch_enabled;
+          : kind === 'reminders'
+            ? !t.reminders_enabled
+            : !t.whatsapp_fetch_enabled;
       const path = kind === 'bulk'
         ? '/bulk-access'
         : kind === 'mute'
           ? '/bot-mute-access'
-          : '/whatsapp-fetch-access';
+          : kind === 'reminders'
+            ? '/reminders-access'
+            : '/whatsapp-fetch-access';
       msg.textContent = 'Saving…';
       try {
         const res = await fetch('/api/admin/tenants/' + featuresId + path, {
@@ -424,6 +441,7 @@ export function superAdminDashboardHtml() {
     document.getElementById('featBulkBtn').onclick = () => toggleFeature('bulk');
     document.getElementById('featFetchBtn').onclick = () => toggleFeature('fetch');
     document.getElementById('featMuteBtn').onclick = () => toggleFeature('mute');
+    document.getElementById('featRemindersBtn').onclick = () => toggleFeature('reminders');
     document.getElementById('featuresCloseBtn').onclick = closeFeatures;
     document.getElementById('featuresModal').onclick = (e) => {
       if (e.target.id === 'featuresModal') closeFeatures();

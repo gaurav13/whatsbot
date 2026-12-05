@@ -6,6 +6,9 @@ import {
   saveBulkCampaignProgress,
   logBulkMessageOutcome,
   sanitizeBulkError,
+  acquireTenantOutboundLock,
+  renewTenantOutboundLock,
+  releaseTenantOutboundLock,
 } from './db.js';
 import { getConnectedTenantSock } from './sessionManager.js';
 import {
@@ -145,13 +148,41 @@ async function persistJob(job, { finished = false } = {}) {
   });
 }
 
+async function waitForOutboundLock(job) {
+  while (!job.cancelRequested) {
+    const lock = await acquireTenantOutboundLock(job.tenantId, 'bulk', { ttlMs: 180_000 });
+    if (lock) return lock;
+    job.message = 'Waiting for another WhatsApp send to finish…';
+    const ok = await interruptibleSleep(job, 2000);
+    if (!ok) return null;
+  }
+  return null;
+}
+
 async function runBulkJob(job) {
+  let outboundLock = null;
   try {
     const sock = getTenantWhatsAppSock(job.tenantId);
     if (!sock) {
       job.status = 'failed';
       job.message = 'WhatsApp is disconnected. Link WhatsApp before sending.';
       cancelRemaining(job, 'WhatsApp disconnected');
+      job.finishedAt = new Date().toISOString();
+      await persistJob(job, { finished: true });
+      return;
+    }
+
+    outboundLock = await waitForOutboundLock(job);
+    if (!outboundLock) {
+      if (job.cancelRequested) {
+        job.status = 'stopped';
+        job.message = 'Stopped before sending.';
+        cancelRemaining(job);
+      } else {
+        job.status = 'failed';
+        job.message = 'Could not start send — another WhatsApp send is in progress.';
+        cancelRemaining(job, 'Outbound lock busy');
+      }
       job.finishedAt = new Date().toISOString();
       await persistJob(job, { finished: true });
       return;
@@ -224,6 +255,13 @@ async function runBulkJob(job) {
         }
       }
       row.at = new Date().toISOString();
+      if (outboundLock?.owner) {
+        const ok = await renewTenantOutboundLock(job.tenantId, outboundLock.owner, { ttlMs: 180_000 });
+        if (!ok) {
+          outboundLock = await waitForOutboundLock(job);
+          if (!outboundLock) break;
+        }
+      }
       await persistJob(job);
 
       const more = job.results.slice(i + 1).some((r) => r.status === 'queued');
@@ -256,6 +294,9 @@ async function runBulkJob(job) {
     job.message = sanitizeBulkError(redactSecrets(err?.message || err)) || 'Bulk send failed';
     cancelRemaining(job, job.message);
   } finally {
+    if (outboundLock?.owner) {
+      await releaseTenantOutboundLock(job.tenantId, outboundLock.owner).catch(() => {});
+    }
     job.currentPhone = null;
     job.finishedAt = job.finishedAt || new Date().toISOString();
     await persistJob(job, { finished: true });

@@ -13,6 +13,7 @@ import {
   loadActiveKnowledgeBase,
 } from './knowledgeManager.js';
 import { getQrState } from './qrState.js';
+import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 import { requestLogout } from './sessionControl.js';
 import { adminPageHtml } from './adminPage.js';
 import { loginPageHtml } from './loginPage.js';
@@ -44,8 +45,23 @@ import {
   setTenantBulkEnabled,
   setTenantWhatsappFetchEnabled,
   setTenantBotMuteEnabled,
+  setTenantRemindersEnabled,
   isBulkEnabled,
   isBotMuteEnabled,
+  isRemindersEnabled,
+  createReminderAccount,
+  listReminderAccounts,
+  getReminderAccount,
+  updateReminderAccount,
+  setReminderAccountActive,
+  deleteReminderAccount,
+  listReminderCycles,
+  listReminderPayments,
+  listReminderSendLogs,
+  recordReminderPayment,
+  topUpReminderCycle,
+  cancelReminderCycle,
+  reminderSummary,
   listBulkCampaigns,
   deleteTenant,
   phoneFromJid,
@@ -129,6 +145,7 @@ function qrPageHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GS AI Solutions — WhatsApp QR</title>
   <style>
+    ${SLIM_SCROLLBAR_CSS}
     :root {
       --bg: #0f1720;
       --card: #17212b;
@@ -316,6 +333,7 @@ function knowledgePageHtml() {
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GS AI Knowledge Upload</title>
 <style>
+${SLIM_SCROLLBAR_CSS}
 body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px}
 code{background:#f4f4f4;padding:2px 6px;border-radius:4px}
 .card{border:1px solid #ddd;border-radius:8px;padding:16px;margin:16px 0}
@@ -830,6 +848,196 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
+  async function requireReminders(req, res, next) {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!isRemindersEnabled(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Reminders are not enabled for this workspace.',
+        });
+      }
+      next();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  }
+
+  app.use('/api/tenant/reminders', requireTenant, requireReminders);
+
+  app.get('/api/tenant/reminders', async (req, res) => {
+    try {
+      const tenantId = req.session.tenantId;
+      const [accounts, summary] = await Promise.all([
+        listReminderAccounts(tenantId),
+        reminderSummary(tenantId),
+      ]);
+      const connected = isTenantWhatsAppConnected(tenantId);
+      res.json({
+        ok: true,
+        accounts,
+        summary: {
+          ...summary,
+          whatsappConnected: connected,
+          waitingOffline: connected ? 0 : summary.dueNow,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/summary', async (req, res) => {
+    try {
+      const tenantId = req.session.tenantId;
+      const summary = await reminderSummary(tenantId);
+      const connected = isTenantWhatsAppConnected(tenantId);
+      res.json({
+        ok: true,
+        summary: {
+          ...summary,
+          whatsappConnected: connected,
+          waitingOffline: connected ? 0 : summary.dueNow,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/accounts', async (req, res) => {
+    try {
+      const created = await createReminderAccount(req.session.tenantId, req.body || {});
+      res.json({ ok: true, ...created });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/accounts', async (req, res) => {
+    try {
+      const accounts = await listReminderAccounts(req.session.tenantId);
+      res.json({ ok: true, accounts });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/accounts/:id', async (req, res) => {
+    try {
+      const account = await getReminderAccount(req.session.tenantId, req.params.id);
+      if (!account) return res.status(404).json({ ok: false, error: 'Reminder account not found.' });
+      const [cycles, payments, logs] = await Promise.all([
+        listReminderCycles(req.session.tenantId, { accountId: account.id }),
+        listReminderPayments(req.session.tenantId, { accountId: account.id }),
+        listReminderSendLogs(req.session.tenantId, { accountId: account.id }),
+      ]);
+      res.json({ ok: true, account, cycles, payments, logs });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.patch('/api/tenant/reminders/accounts/:id', async (req, res) => {
+    try {
+      const account = await updateReminderAccount(req.session.tenantId, req.params.id, req.body || {});
+      res.json({ ok: true, account });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/accounts/:id/pause', async (req, res) => {
+    try {
+      const account = await setReminderAccountActive(req.session.tenantId, req.params.id, false);
+      res.json({ ok: true, account });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/accounts/:id/resume', async (req, res) => {
+    try {
+      const account = await setReminderAccountActive(req.session.tenantId, req.params.id, true);
+      res.json({ ok: true, account });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.delete('/api/tenant/reminders/accounts/:id', async (req, res) => {
+    try {
+      const result = await deleteReminderAccount(req.session.tenantId, req.params.id);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/accounts/:id/cycles', async (req, res) => {
+    try {
+      const cycles = await listReminderCycles(req.session.tenantId, { accountId: req.params.id });
+      res.json({ ok: true, cycles });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/accounts/:id/payments', async (req, res) => {
+    try {
+      const payments = await listReminderPayments(req.session.tenantId, { accountId: req.params.id });
+      res.json({ ok: true, payments });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/reminders/accounts/:id/logs', async (req, res) => {
+    try {
+      const logs = await listReminderSendLogs(req.session.tenantId, { accountId: req.params.id });
+      res.json({ ok: true, logs });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/cycles/:id/pay', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await recordReminderPayment(req.session.tenantId, req.params.id, {
+        amount: body.amount,
+        method: body.method,
+        note: body.note,
+        markPaid: body.markPaid === true || body.paid === true || body.full === true,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/cycles/:id/top-up', async (req, res) => {
+    try {
+      const cycle = await topUpReminderCycle(
+        req.session.tenantId,
+        req.params.id,
+        req.body?.amount
+      );
+      res.json({ ok: true, cycle });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/reminders/cycles/:id/cancel', async (req, res) => {
+    try {
+      const cycle = await cancelReminderCycle(req.session.tenantId, req.params.id);
+      res.json({ ok: true, cycle });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
   app.use('/api/tenant/bulk', requireTenant, async (req, res, next) => {
     try {
       const tenant = await getTenantById(req.session.tenantId);
@@ -1208,6 +1416,16 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     try {
       const enabled = req.body?.enabled !== false && req.body?.bot_mute_enabled !== false;
       const tenant = await setTenantBotMuteEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/reminders-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.reminders_enabled !== false;
+      const tenant = await setTenantRemindersEnabled(req.params.id, enabled);
       res.json({ ok: true, tenant });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });
