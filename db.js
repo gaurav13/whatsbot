@@ -235,6 +235,14 @@ export async function initDatabase() {
   `);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET NOT NULL`);
+  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bot_mute_enabled BOOLEAN;`);
+  await pool.query(`
+    UPDATE tenants
+    SET bot_mute_enabled = TRUE
+    WHERE bot_mute_enabled IS NULL
+  `);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT TRUE`);
+  await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET NOT NULL`);
   await pool.query(`ALTER TABLE tenants ALTER COLUMN email DROP NOT NULL;`);
   await pool.query(`
     UPDATE tenants
@@ -856,6 +864,7 @@ function publicTenant(row) {
     whatsapp_status: whatsappStatusLabel(row),
     bulk_enabled: row.bulk_enabled === true,
     whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
+    bot_mute_enabled: row.bot_mute_enabled !== false,
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -922,8 +931,8 @@ export async function createTenant({
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, NOW(), $12)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, TRUE, NOW(), $12)
     RETURNING *;
     `,
     [
@@ -1192,6 +1201,7 @@ export async function listTenantsAdmin() {
       whatsapp_status: whatsappStatusLabel(row),
       bulk_enabled: row.bulk_enabled === true,
       whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
+      bot_mute_enabled: row.bot_mute_enabled !== false,
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1312,6 +1322,11 @@ export async function adminUpdateTenant(id, patch = {}) {
       ? current.whatsapp_fetch_enabled === true
       : Boolean(patch.whatsapp_fetch_enabled);
 
+  const botMuteEnabled =
+    patch.bot_mute_enabled === undefined
+      ? current.bot_mute_enabled !== false
+      : Boolean(patch.bot_mute_enabled);
+
   const result = await pool.query(
     `
     UPDATE tenants
@@ -1327,7 +1342,8 @@ export async function adminUpdateTenant(id, patch = {}) {
         custom_api_key = $11,
         whatsapp_enabled = $12,
         bulk_enabled = $13,
-        whatsapp_fetch_enabled = $14
+        whatsapp_fetch_enabled = $14,
+        bot_mute_enabled = $15
     WHERE id = $1
     RETURNING *;
     `,
@@ -1346,6 +1362,7 @@ export async function adminUpdateTenant(id, patch = {}) {
       whatsappEnabled,
       bulkEnabled,
       whatsappFetchEnabled,
+      botMuteEnabled,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1353,6 +1370,10 @@ export async function adminUpdateTenant(id, patch = {}) {
 
 export function isBulkEnabled(tenant) {
   return Boolean(tenant) && tenant.bulk_enabled === true;
+}
+
+export function isBotMuteEnabled(tenant) {
+  return Boolean(tenant) && tenant.bot_mute_enabled !== false;
 }
 
 export async function setTenantWhatsAppEnabled(id, enabled) {
@@ -1365,6 +1386,10 @@ export async function setTenantBulkEnabled(id, enabled) {
 
 export async function setTenantWhatsappFetchEnabled(id, enabled) {
   return adminUpdateTenant(id, { whatsapp_fetch_enabled: Boolean(enabled) });
+}
+
+export async function setTenantBotMuteEnabled(id, enabled) {
+  return adminUpdateTenant(id, { bot_mute_enabled: Boolean(enabled) });
 }
 
 export async function deleteTenant(id) {

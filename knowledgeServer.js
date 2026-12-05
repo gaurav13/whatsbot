@@ -43,7 +43,9 @@ import {
   setTenantWhatsAppEnabled,
   setTenantBulkEnabled,
   setTenantWhatsappFetchEnabled,
+  setTenantBotMuteEnabled,
   isBulkEnabled,
+  isBotMuteEnabled,
   listBulkCampaigns,
   deleteTenant,
   phoneFromJid,
@@ -721,7 +723,22 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.get('/api/tenant/muted-numbers', requireTenant, async (req, res) => {
+  async function requireBotMute(req, res, next) {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!isBotMuteEnabled(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Bot Off Numbers is not enabled for this workspace.',
+        });
+      }
+      next();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  }
+
+  app.get('/api/tenant/muted-numbers', requireTenant, requireBotMute, async (req, res) => {
     try {
       const tenantId = req.session.tenantId;
       const [muted, suggestions] = await Promise.all([
@@ -734,7 +751,27 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.post('/api/tenant/muted-numbers', requireTenant, async (req, res) => {
+  app.get('/api/tenant/muted-numbers/whatsapp', requireTenant, requireBotMute, async (req, res) => {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!tenant?.whatsapp_fetch_enabled) {
+        return res.status(403).json({
+          ok: false,
+          error: 'WhatsApp Numbers Box is not enabled for this workspace.',
+        });
+      }
+      const raw = await listEvolutionPhonebook(req.session.tenantId);
+      const numbers = normalizeWhatsAppFetchEntries(raw);
+      res.json({ ok: true, numbers, count: numbers.length });
+    } catch (err) {
+      res.status(err.status || 500).json({
+        ok: false,
+        error: err.message || 'Could not load WhatsApp numbers.',
+      });
+    }
+  });
+
+  app.post('/api/tenant/muted-numbers', requireTenant, requireBotMute, async (req, res) => {
     try {
       const body = req.body || {};
       let entries = [];
@@ -755,7 +792,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.delete('/api/tenant/muted-numbers/:phone', requireTenant, async (req, res) => {
+  app.delete('/api/tenant/muted-numbers/:phone', requireTenant, requireBotMute, async (req, res) => {
     try {
       const removed = await removeTenantMutedContact(
         req.session.tenantId,
@@ -1140,6 +1177,16 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       const enabled =
         req.body?.enabled !== false && req.body?.whatsapp_fetch_enabled !== false;
       const tenant = await setTenantWhatsappFetchEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/bot-mute-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.bot_mute_enabled !== false;
+      const tenant = await setTenantBotMuteEnabled(req.params.id, enabled);
       res.json({ ok: true, tenant });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });

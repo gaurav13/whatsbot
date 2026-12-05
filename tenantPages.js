@@ -168,7 +168,7 @@ export function tenantDashboardPage() {
         <button type="button" data-tab="setup" class="active">Setup / AI</button>
         <button type="button" data-tab="whatsapp">WhatsApp</button>
         <button type="button" data-tab="bulk" id="tabBulk" hidden>Bulk Messaging</button>
-        <button type="button" data-tab="mute">Bot Off Numbers</button>
+        <button type="button" data-tab="mute" id="tabMute">Bot Off Numbers</button>
         <button type="button" data-tab="leads">Leads &amp; Logs</button>
       </nav>
 
@@ -369,6 +369,15 @@ export function tenantDashboardPage() {
                 <button id="muteAddSelectedBtn" class="secondary" type="button">Add checked numbers</button>
               </div>
             </div>
+            <div class="opt-card" id="muteWaNumbersCard" hidden>
+              <h3>WhatsApp numbers</h3>
+              <p class="meta" id="muteWaNumbersMeta">Loading numbers from the linked WhatsApp account…</p>
+              <input id="muteWaFilter" placeholder="Search name or phone" style="margin:8px 0" />
+              <div class="pick-list" id="muteWaNumbersList"></div>
+              <div class="row">
+                <button id="muteAddWaBtn" class="secondary" type="button">Add checked WhatsApp numbers</button>
+              </div>
+            </div>
           </div>
           <div>
             <div class="opt-card">
@@ -413,6 +422,7 @@ export function tenantDashboardPage() {
         const allowed = ['setup', 'whatsapp', 'bulk', 'mute', 'leads'];
         let tab = allowed.includes(id) ? id : 'setup';
         if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = 'setup';
+        if (tab === 'mute' && document.getElementById('tabMute')?.hidden) tab = 'setup';
         currentDashTab = tab;
         document.querySelectorAll('.tab-panel').forEach((panel) => {
           panel.hidden = panel.id !== 'panel-' + tab;
@@ -530,9 +540,23 @@ export function tenantDashboardPage() {
           waNumbersCard.hidden = true;
           if (currentDashTab === 'bulk') showDashTab('setup');
         }
+        const tabMute = document.getElementById('tabMute');
+        const muteWaCard = document.getElementById('muteWaNumbersCard');
+        tabMute.hidden = t.bot_mute_enabled === false;
+        if (t.bot_mute_enabled === false) {
+          muteWaCard.hidden = true;
+          if (currentDashTab === 'mute') showDashTab('setup');
+        } else {
+          loadMuted();
+          if (t.whatsapp_fetch_enabled === true) {
+            muteWaCard.hidden = false;
+            loadMuteWaNumbers();
+          } else {
+            muteWaCard.hidden = true;
+          }
+        }
         const hashTab = (location.hash || '').replace(/^#/, '');
         showDashTab(hashTab || currentDashTab || 'setup');
-        loadMuted();
       }
 
       const QR_MAX = 20;
@@ -1291,10 +1315,13 @@ export function tenantDashboardPage() {
       }
 
       let muteSuggestions = [];
+      let muteWaNumbers = [];
+      let mutePhones = new Set();
 
       function renderMuted(data) {
         const muted = data.muted || [];
         muteSuggestions = data.suggestions || [];
+        mutePhones = new Set(muted.map((row) => row.phone));
         document.getElementById('muteCount').textContent =
           muted.length + (muted.length === 1 ? ' number' : ' numbers');
         document.getElementById('muteList').innerHTML = muted.length
@@ -1312,12 +1339,79 @@ export function tenantDashboardPage() {
                 '<span><strong>' + who + '</strong><p class="sub">' + src + '</p></span></label>';
             }).join('')
           : '<p class="meta">No extra chats or leads to pick from. Paste a number instead.</p>';
+        renderMuteWaNumbers();
+      }
+
+      function renderMuteWaNumbers() {
+        const card = document.getElementById('muteWaNumbersCard');
+        const box = document.getElementById('muteWaNumbersList');
+        const meta = document.getElementById('muteWaNumbersMeta');
+        if (!card || card.hidden || !box || !meta) return;
+        const available = muteWaNumbers.filter((c) => !mutePhones.has(c.phone));
+        if (!muteWaNumbers.length) {
+          if (!meta.dataset.error) {
+            meta.textContent = 'No personal WhatsApp numbers found on this linked account.';
+          }
+          box.innerHTML = '';
+          return;
+        }
+        const q = String(document.getElementById('muteWaFilter')?.value || '').trim().toLowerCase();
+        const qDigits = q.replace(/\D/g, '');
+        const shown = !q
+          ? available
+          : available.filter((c) => {
+              const name = String(c.name || '').toLowerCase();
+              const phone = String(c.phone || '');
+              return name.includes(q) || phone.includes(q) || (qDigits && phone.includes(qDigits));
+            });
+        meta.dataset.error = '';
+        meta.textContent = shown.length + (q ? ' matching' : '') + ' of ' + available.length +
+          ' WhatsApp number' + (available.length === 1 ? '' : 's') +
+          ' (groups and broadcasts are excluded). Check a box to mute.';
+        if (!shown.length) {
+          box.innerHTML = '<p class="meta">No matches. Try another name or number.</p>';
+          return;
+        }
+        box.innerHTML = shown.map((c) => {
+          return '<label class="pick-item"><input type="checkbox" class="mute-wa-pick" value="' + htmlEsc(c.phone) + '" />' +
+            '<span><strong>' + htmlEsc(c.name || c.phone) + '</strong>' +
+            (c.name ? '<div class="sub meta">' + htmlEsc(c.phone) + '</div>' : '') +
+            '</span></label>';
+        }).join('');
+      }
+
+      async function loadMuteWaNumbers() {
+        const card = document.getElementById('muteWaNumbersCard');
+        const meta = document.getElementById('muteWaNumbersMeta');
+        if (!card || card.hidden || !meta) return;
+        meta.dataset.error = '';
+        meta.textContent = 'Loading numbers from the linked WhatsApp account…';
+        try {
+          const res = await fetch('/api/tenant/muted-numbers/whatsapp');
+          const data = await res.json();
+          if (res.status === 403) {
+            card.hidden = true;
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp numbers');
+          muteWaNumbers = data.numbers || [];
+          renderMuteWaNumbers();
+        } catch (err) {
+          meta.dataset.error = '1';
+          meta.textContent = err.message || 'Could not load WhatsApp numbers';
+        }
       }
 
       async function loadMuted() {
         try {
           const res = await fetch('/api/tenant/muted-numbers');
           const data = await res.json();
+          if (res.status === 403) {
+            document.getElementById('tabMute').hidden = true;
+            document.getElementById('muteWaNumbersCard').hidden = true;
+            if (currentDashTab === 'mute') showDashTab('setup');
+            return;
+          }
           if (!res.ok) throw new Error(data.error || 'Could not load Bot Off Numbers');
           renderMuted(data);
         } catch (err) {
@@ -1372,6 +1466,21 @@ export function tenantDashboardPage() {
         }
         addMutedNumbers(picked);
       };
+
+      document.getElementById('muteAddWaBtn').onclick = () => {
+        const picked = [...document.querySelectorAll('.mute-wa-pick:checked')].map((el) => {
+          const phone = el.value;
+          const row = muteWaNumbers.find((s) => s.phone === phone);
+          return { phone, name: row?.name || '' };
+        });
+        if (!picked.length) {
+          document.getElementById('muteStatus').textContent = 'Check at least one WhatsApp number.';
+          return;
+        }
+        addMutedNumbers(picked);
+      };
+
+      document.getElementById('muteWaFilter').addEventListener('input', () => renderMuteWaNumbers());
 
       document.getElementById('muteList').onclick = async (e) => {
         const btn = e.target.closest('.mute-off-btn');

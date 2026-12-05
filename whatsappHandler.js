@@ -13,6 +13,7 @@ import {
   recordTenantMessage,
   isTenantPlanActive,
   isTenantPhoneMuted,
+  isBotMuteEnabled,
 } from './db.js';
 import {
   hydrateUserSession,
@@ -309,7 +310,7 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       }
 
       const senderJid = chatJid;
-      if (liveTenant?.id) {
+      if (liveTenant?.id && isBotMuteEnabled(liveTenant)) {
         const senderPhone = phoneFromJid(senderJid);
         if (await isTenantPhoneMuted(liveTenant.id, senderPhone)) {
           console.log(`🔇 Bot off for ${senderPhone} — skipping auto-reply`);

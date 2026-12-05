@@ -144,6 +144,13 @@ export function superAdminDashboardHtml() {
         </div>
         <button type="button" id="featFetchBtn" class="feat-enable">Enable WhatsApp Numbers Box</button>
       </div>
+      <div class="feat-row">
+        <div>
+          <strong>Bot Off Numbers</strong>
+          <div class="email">Lets this client pick numbers that should not get automated bot replies.</div>
+        </div>
+        <button type="button" id="featMuteBtn" class="feat-enable">Enable Bot Off Numbers</button>
+      </div>
       <div class="actions" style="border:0;padding-top:8px;margin-top:4px">
         <button class="secondary" type="button" id="featuresCloseBtn">Close</button>
       </div>
@@ -155,7 +162,9 @@ export function superAdminDashboardHtml() {
     let featuresId = null;
 
     function featureCount(t) {
-      return (t.bulk_enabled === true ? 1 : 0) + (t.whatsapp_fetch_enabled === true ? 1 : 0);
+      return (t.bulk_enabled === true ? 1 : 0) +
+        (t.whatsapp_fetch_enabled === true ? 1 : 0) +
+        (t.bot_mute_enabled !== false ? 1 : 0);
     }
 
     function tenantById(id) {
@@ -171,6 +180,9 @@ export function superAdminDashboardHtml() {
       bulkBtn.className = t.bulk_enabled ? 'feat-disable' : 'feat-enable';
       fetchBtn.textContent = t.whatsapp_fetch_enabled ? 'Disable WhatsApp Numbers Box' : 'Enable WhatsApp Numbers Box';
       fetchBtn.className = t.whatsapp_fetch_enabled ? 'feat-disable' : 'feat-enable';
+      const muteBtn = document.getElementById('featMuteBtn');
+      muteBtn.textContent = t.bot_mute_enabled !== false ? 'Disable Bot Off Numbers' : 'Enable Bot Off Numbers';
+      muteBtn.className = t.bot_mute_enabled !== false ? 'feat-disable' : 'feat-enable';
     }
 
     function openFeatures(id) {
@@ -383,8 +395,16 @@ export function superAdminDashboardHtml() {
       if (!featuresId) return;
       const t = tenantById(featuresId);
       if (!t) return;
-      const enabling = kind === 'bulk' ? !t.bulk_enabled : !t.whatsapp_fetch_enabled;
-      const path = kind === 'bulk' ? '/bulk-access' : '/whatsapp-fetch-access';
+      const enabling = kind === 'bulk'
+        ? !t.bulk_enabled
+        : kind === 'mute'
+          ? t.bot_mute_enabled === false
+          : !t.whatsapp_fetch_enabled;
+      const path = kind === 'bulk'
+        ? '/bulk-access'
+        : kind === 'mute'
+          ? '/bot-mute-access'
+          : '/whatsapp-fetch-access';
       msg.textContent = 'Saving…';
       try {
         const res = await fetch('/api/admin/tenants/' + featuresId + path, {
@@ -403,6 +423,7 @@ export function superAdminDashboardHtml() {
 
     document.getElementById('featBulkBtn').onclick = () => toggleFeature('bulk');
     document.getElementById('featFetchBtn').onclick = () => toggleFeature('fetch');
+    document.getElementById('featMuteBtn').onclick = () => toggleFeature('mute');
     document.getElementById('featuresCloseBtn').onclick = closeFeatures;
     document.getElementById('featuresModal').onclick = (e) => {
       if (e.target.id === 'featuresModal') closeFeatures();
