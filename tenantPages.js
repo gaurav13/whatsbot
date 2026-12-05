@@ -70,6 +70,7 @@ const shell = (title, body) => `<!doctype html>
     .opt-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:#0e1620; }
     .opt-card h3 { margin:0 0 8px; font-size:.95rem; color:#9fd4ff; }
     .pick-list { max-height:180px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; }
+    #muteWaNumbersList { max-height:150px; }
     .bulk-grid { display:grid; grid-template-columns: 1.15fr .85fr; gap:12px; align-items:start; margin-bottom:12px; }
     @media (max-width:720px) { .bulk-grid { grid-template-columns: 1fr; } }
     .subtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
@@ -369,13 +370,15 @@ export function tenantDashboardPage() {
                 <button id="muteAddSelectedBtn" class="secondary" type="button">Add checked numbers</button>
               </div>
             </div>
-            <div class="opt-card" id="muteWaNumbersCard" hidden>
-              <h3>WhatsApp numbers</h3>
-              <p class="meta" id="muteWaNumbersMeta">Loading numbers from the linked WhatsApp account…</p>
+            <div class="opt-card" id="muteWaNumbersCard">
+              <h3>Pick from WhatsApp</h3>
+              <p class="meta">Contacts and chats from the linked WhatsApp account. Groups and broadcasts are excluded.</p>
+              <p class="meta" id="muteWaNumbersMeta">Loading WhatsApp contacts…</p>
               <input id="muteWaFilter" placeholder="Search name or phone" style="margin:8px 0" />
               <div class="pick-list" id="muteWaNumbersList"></div>
               <div class="row">
-                <button id="muteAddWaBtn" class="secondary" type="button">Add checked WhatsApp numbers</button>
+                <button id="muteAddWaBtn" class="secondary" type="button">Add checked WhatsApp contacts</button>
+                <button id="muteRefreshWaBtn" class="secondary" type="button">Refresh</button>
               </div>
             </div>
           </div>
@@ -547,13 +550,9 @@ export function tenantDashboardPage() {
           muteWaCard.hidden = true;
           if (currentDashTab === 'mute') showDashTab('setup');
         } else {
+          muteWaCard.hidden = false;
           loadMuted();
-          if (t.whatsapp_fetch_enabled === true) {
-            muteWaCard.hidden = false;
-            loadMuteWaNumbers();
-          } else {
-            muteWaCard.hidden = true;
-          }
+          loadMuteWaNumbers();
         }
         const hashTab = (location.hash || '').replace(/^#/, '');
         showDashTab(hashTab || currentDashTab || 'setup');
@@ -1346,16 +1345,26 @@ export function tenantDashboardPage() {
         const card = document.getElementById('muteWaNumbersCard');
         const box = document.getElementById('muteWaNumbersList');
         const meta = document.getElementById('muteWaNumbersMeta');
+        const addBtn = document.getElementById('muteAddWaBtn');
+        const filter = document.getElementById('muteWaFilter');
         if (!card || card.hidden || !box || !meta) return;
+        if (meta.dataset.disconnected === '1') {
+          box.innerHTML = '';
+          if (addBtn) addBtn.hidden = true;
+          if (filter) filter.hidden = true;
+          return;
+        }
+        if (addBtn) addBtn.hidden = false;
+        if (filter) filter.hidden = false;
         const available = muteWaNumbers.filter((c) => !mutePhones.has(c.phone));
         if (!muteWaNumbers.length) {
           if (!meta.dataset.error) {
-            meta.textContent = 'No personal WhatsApp numbers found on this linked account.';
+            meta.textContent = 'No WhatsApp contacts or chats were returned. Groups and broadcasts are excluded.';
           }
           box.innerHTML = '';
           return;
         }
-        const q = String(document.getElementById('muteWaFilter')?.value || '').trim().toLowerCase();
+        const q = String(filter?.value || '').trim().toLowerCase();
         const qDigits = q.replace(/\D/g, '');
         const shown = !q
           ? available
@@ -1366,8 +1375,7 @@ export function tenantDashboardPage() {
             });
         meta.dataset.error = '';
         meta.textContent = shown.length + (q ? ' matching' : '') + ' of ' + available.length +
-          ' WhatsApp number' + (available.length === 1 ? '' : 's') +
-          ' (groups and broadcasts are excluded). Check a box to mute.';
+          ' WhatsApp contact' + (available.length === 1 ? '' : 's') + '. Check a box, then add.';
         if (!shown.length) {
           box.innerHTML = '<p class="meta">No matches. Try another name or number.</p>';
           return;
@@ -1385,7 +1393,8 @@ export function tenantDashboardPage() {
         const meta = document.getElementById('muteWaNumbersMeta');
         if (!card || card.hidden || !meta) return;
         meta.dataset.error = '';
-        meta.textContent = 'Loading numbers from the linked WhatsApp account…';
+        meta.dataset.disconnected = '';
+        meta.textContent = 'Loading WhatsApp contacts…';
         try {
           const res = await fetch('/api/tenant/muted-numbers/whatsapp');
           const data = await res.json();
@@ -1393,12 +1402,18 @@ export function tenantDashboardPage() {
             card.hidden = true;
             return;
           }
-          if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp numbers');
+          if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp contacts');
           muteWaNumbers = data.numbers || [];
+          if (data.connected === false) {
+            meta.dataset.disconnected = '1';
+            meta.textContent = data.error || 'WhatsApp is not connected. Link WhatsApp first, then refresh this list.';
+          }
           renderMuteWaNumbers();
         } catch (err) {
           meta.dataset.error = '1';
-          meta.textContent = err.message || 'Could not load WhatsApp numbers';
+          meta.dataset.disconnected = '1';
+          meta.textContent = err.message || 'Could not load WhatsApp contacts';
+          renderMuteWaNumbers();
         }
       }
 
@@ -1474,12 +1489,13 @@ export function tenantDashboardPage() {
           return { phone, name: row?.name || '' };
         });
         if (!picked.length) {
-          document.getElementById('muteStatus').textContent = 'Check at least one WhatsApp number.';
+          document.getElementById('muteStatus').textContent = 'Check at least one WhatsApp contact.';
           return;
         }
         addMutedNumbers(picked);
       };
 
+      document.getElementById('muteRefreshWaBtn').onclick = () => loadMuteWaNumbers();
       document.getElementById('muteWaFilter').addEventListener('input', () => renderMuteWaNumbers());
 
       document.getElementById('muteList').onclick = async (e) => {
