@@ -887,6 +887,51 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
+  app.get('/api/tenant/reminders/whatsapp', async (req, res) => {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!tenant?.whatsapp_fetch_enabled) {
+        return res.status(403).json({
+          ok: false,
+          connected: false,
+          numbers: [],
+          error: 'WhatsApp Numbers Box is not enabled for this workspace.',
+        });
+      }
+      const tenantId = req.session.tenantId;
+      if (!isTenantWhatsAppConnected(tenantId)) {
+        return res.json({
+          ok: true,
+          connected: false,
+          numbers: [],
+          count: 0,
+          error: 'WhatsApp is not connected. Link WhatsApp first, or type a number below.',
+        });
+      }
+      const raw = await listEvolutionPhonebook(tenantId);
+      const numbers = normalizeWhatsAppFetchEntries(raw);
+      res.json({ ok: true, connected: true, numbers, count: numbers.length });
+    } catch (err) {
+      const disconnected =
+        err.status === 400 ||
+        /not connected|scan the QR|Evolution WhatsApp session/i.test(String(err.message || ''));
+      if (disconnected) {
+        return res.json({
+          ok: true,
+          connected: false,
+          numbers: [],
+          count: 0,
+          error: err.message || 'WhatsApp is not connected. Type a number below.',
+        });
+      }
+      res.status(err.status || 500).json({
+        ok: false,
+        connected: false,
+        error: err.message || 'Could not load WhatsApp contacts.',
+      });
+    }
+  });
+
   app.get('/api/tenant/reminders/summary', async (req, res) => {
     try {
       const tenantId = req.session.tenantId;

@@ -111,6 +111,10 @@ const shell = (title, body) => `<!doctype html>
     #remTableWrap { min-width:0; max-width:100%; }
     #remTable td, #remTable th { overflow-wrap:anywhere; word-break:break-word; }
     #remPreview { white-space:pre-wrap; min-height:0; }
+    #remWaPickWrap { min-width:0; max-width:100%; margin:8px 0 4px; }
+    #remWaList { max-height:140px; overflow-x:hidden; overflow-y:auto; min-width:0; max-width:100%; }
+    .rem-wa-item { width:100%; text-align:left; background:#182433; padding:8px 10px; font-size:.85rem; font-weight:500; margin:0 0 6px; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
+    .rem-wa-item .sub { margin:2px 0 0; }
   </style>
 </head>
 <body>${body}</body>
@@ -456,6 +460,12 @@ export function tenantDashboardPage() {
           <input id="remName" placeholder="Ravi Kumar" />
           <label>WhatsApp number</label>
           <input id="remPhone" type="tel" placeholder="9876543210" />
+          <div class="opt-card" id="remWaPickWrap" hidden>
+            <h3>Pick from WhatsApp</h3>
+            <p class="meta" id="remWaMeta">Search a saved contact or chat, then check the number below before saving.</p>
+            <input id="remWaFilter" placeholder="Search name or phone" />
+            <div class="pick-list" id="remWaList"></div>
+          </div>
           <label>Type</label>
           <select id="remType">
             <option value="recurring">Recurring monthly</option>
@@ -678,6 +688,7 @@ export function tenantDashboardPage() {
           loadMuted();
           loadMuteWaNumbers();
         }
+        remWaFetchEnabled = t.whatsapp_fetch_enabled === true;
         const tabReminders = document.getElementById('tabReminders');
         tabReminders.hidden = t.reminders_enabled !== true;
         if (t.reminders_enabled === true) {
@@ -1653,6 +1664,9 @@ export function tenantDashboardPage() {
       let remEditId = null;
       let remPayCycleId = null;
       let remPayKind = 'pay';
+      let remWaFetchEnabled = false;
+      let remWaContacts = [];
+      let remNameTouched = false;
 
       function remMoney(value) {
         const n = Number(value);
@@ -1780,8 +1794,82 @@ export function tenantDashboardPage() {
         }
       }
 
+      function renderRemWaList() {
+        const box = document.getElementById('remWaList');
+        const meta = document.getElementById('remWaMeta');
+        if (!box || !meta) return;
+        const q = String(document.getElementById('remWaFilter')?.value || '').trim().toLowerCase();
+        const qDigits = q.replace(/\D/g, '');
+        const shown = !q
+          ? remWaContacts
+          : remWaContacts.filter((c) => {
+              const name = String(c.name || '').toLowerCase();
+              const phone = String(c.phone || '');
+              return name.includes(q) || phone.includes(q) || (qDigits && phone.includes(qDigits));
+            });
+        if (!remWaContacts.length) {
+          box.innerHTML = '';
+          return;
+        }
+        if (!shown.length) {
+          box.innerHTML = '<p class="meta">No matches. Type the number below instead.</p>';
+          return;
+        }
+        box.innerHTML = shown.slice(0, 80).map((c) => {
+          return '<button type="button" class="rem-wa-item" data-phone="' + htmlEsc(c.phone) + '" data-name="' + htmlEsc(c.name || '') + '">' +
+            '<strong>' + htmlEsc(c.name || c.phone) + '</strong>' +
+            (c.name ? '<div class="sub meta">' + htmlEsc(c.phone) + '</div>' : '') +
+            '</button>';
+        }).join('');
+      }
+
+      async function loadRemWaContacts() {
+        const wrap = document.getElementById('remWaPickWrap');
+        const meta = document.getElementById('remWaMeta');
+        const filter = document.getElementById('remWaFilter');
+        if (!wrap || remEditId || !remWaFetchEnabled) {
+          if (wrap) wrap.hidden = true;
+          return;
+        }
+        wrap.hidden = false;
+        meta.textContent = 'Loading WhatsApp contacts…';
+        filter.value = '';
+        try {
+          const res = await fetch('/api/tenant/reminders/whatsapp');
+          const data = await res.json();
+          if (res.status === 403) {
+            wrap.hidden = true;
+            return;
+          }
+          remWaContacts = data.numbers || [];
+          if (data.connected === false) {
+            meta.textContent = data.error || 'WhatsApp is not connected. Type a number below.';
+            document.getElementById('remWaList').innerHTML = '';
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp contacts');
+          meta.textContent = remWaContacts.length
+            ? 'Select a contact to fill the number. You can still edit it before saving.'
+            : 'No WhatsApp contacts found. Type a number below.';
+          renderRemWaList();
+        } catch (err) {
+          meta.textContent = (err.message || 'Could not load contacts') + ' Type a number below.';
+          document.getElementById('remWaList').innerHTML = '';
+        }
+      }
+
+      function applyRemWaContact(phone, name) {
+        document.getElementById('remPhone').value = phone || '';
+        const nameEl = document.getElementById('remName');
+        if (name && (!nameEl.value.trim() || !remNameTouched)) {
+          nameEl.value = name;
+        }
+        remSyncTypeFields();
+      }
+
       function openRemModal(account) {
         remEditId = account ? account.id : null;
+        remNameTouched = Boolean(account && account.name);
         document.getElementById('remModalTitle').textContent = account ? 'Edit reminder account' : 'Add reminder account';
         document.getElementById('remModalStatus').textContent = '';
         document.getElementById('remName').value = account ? account.name : '';
@@ -1802,12 +1890,22 @@ export function tenantDashboardPage() {
         document.getElementById('remAmountLabel').hidden = hideAmt;
         document.getElementById('remAmount').hidden = hideAmt;
         document.getElementById('remModal').hidden = false;
+        loadRemWaContacts();
       }
 
       document.getElementById('remAddBtn').onclick = () => openRemModal(null);
       document.getElementById('remRefreshBtn').onclick = () => loadReminders();
       document.getElementById('remType').onchange = remSyncTypeFields;
-      document.getElementById('remName').oninput = remSyncTypeFields;
+      document.getElementById('remName').oninput = () => {
+        remNameTouched = true;
+        remSyncTypeFields();
+      };
+      document.getElementById('remWaFilter').addEventListener('input', () => renderRemWaList());
+      document.getElementById('remWaList').onclick = (e) => {
+        const btn = e.target.closest('.rem-wa-item');
+        if (!btn) return;
+        applyRemWaContact(btn.dataset.phone, btn.dataset.name);
+      };
       document.getElementById('remAmount').oninput = remSyncTypeFields;
       document.getElementById('remTemplate').oninput = remSyncTypeFields;
       document.getElementById('remModalClose').onclick = () => { document.getElementById('remModal').hidden = true; };
