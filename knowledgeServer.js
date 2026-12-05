@@ -38,6 +38,7 @@ import {
   adminUpdateTenant,
   setTenantWhatsAppEnabled,
   setTenantBulkEnabled,
+  setTenantWhatsappFetchEnabled,
   isBulkEnabled,
   listBulkCampaigns,
   deleteTenant,
@@ -61,6 +62,7 @@ import {
   logoutEvolutionSession,
   resetEvolutionSession,
   listEvolutionInstances,
+  listEvolutionPhonebook,
 } from './services/evolutionGateway.js';
 import { superAdminDashboardHtml } from './superAdminPage.js';
 import {
@@ -93,7 +95,12 @@ import {
 } from './demoProfiles.js';
 import { listVilasaLeads } from './vilasaDemo.js';
 import { leadsToCsv } from './leadCapture.js';
-import { parseBulkCsv, parseBulkPaste, mergeSavedContacts } from './bulkRecipients.js';
+import {
+  parseBulkCsv,
+  parseBulkPaste,
+  mergeSavedContacts,
+  normalizeWhatsAppFetchEntries,
+} from './bulkRecipients.js';
 import {
   startBulkJob,
   getBulkJob,
@@ -736,6 +743,26 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     });
   });
 
+  app.get('/api/tenant/bulk/whatsapp-numbers', async (req, res) => {
+    try {
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!tenant?.whatsapp_fetch_enabled) {
+        return res.status(403).json({
+          ok: false,
+          error: 'WhatsApp Numbers Box is not enabled for this workspace.',
+        });
+      }
+      const raw = await listEvolutionPhonebook(req.session.tenantId);
+      const numbers = normalizeWhatsAppFetchEntries(raw);
+      res.json({ ok: true, numbers, count: numbers.length });
+    } catch (err) {
+      res.status(err.status || 500).json({
+        ok: false,
+        error: err.message || 'Could not load WhatsApp numbers.',
+      });
+    }
+  });
+
   app.get('/api/tenant/bulk/contacts', async (req, res) => {
     try {
       const [chats, leads] = await Promise.all([
@@ -1047,6 +1074,17 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     try {
       const enabled = req.body?.enabled !== false && req.body?.bulk_enabled !== false;
       const tenant = await setTenantBulkEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/whatsapp-fetch-access', async (req, res) => {
+    try {
+      const enabled =
+        req.body?.enabled !== false && req.body?.whatsapp_fetch_enabled !== false;
+      const tenant = await setTenantWhatsappFetchEnabled(req.params.id, enabled);
       res.json({ ok: true, tenant });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });

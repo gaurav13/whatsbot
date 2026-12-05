@@ -547,3 +547,65 @@ export function listEvolutionInstances() {
 export function isEvolutionConnected(tenantId) {
   return getEvolutionSession(tenantId).connectionStatus === 'connected';
 }
+
+function asContactArray(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.contacts)) return data.contacts;
+  if (Array.isArray(data?.chats)) return data.chats;
+  if (Array.isArray(data?.data)) return data.data;
+  if (Array.isArray(data?.response)) return data.response;
+  if (Array.isArray(data?.response?.contacts)) return data.response.contacts;
+  return [];
+}
+
+export async function listEvolutionPhonebook(tenantId) {
+  const id = String(tenantId || '');
+  if (!id) {
+    const err = new Error('Missing workspace.');
+    err.status = 400;
+    throw err;
+  }
+  if (!isEvolutionEnabled()) {
+    const err = new Error('WhatsApp number fetch needs a connected Evolution WhatsApp session.');
+    err.status = 400;
+    throw err;
+  }
+
+  const inst = getEvolutionSession(id);
+  const name = inst.instanceName;
+  let connected = inst.connectionStatus === 'connected';
+  try {
+    const live = await connectionState(name);
+    const state = extractConnectionState(live);
+    connected = state === 'open' || state === 'connected';
+    if (connected) touch(inst, { connectionStatus: 'connected' });
+  } catch {
+    // fall back to cached session
+  }
+  if (!connected) {
+    const err = new Error('WhatsApp is not connected. Link WhatsApp and scan the QR first.');
+    err.status = 400;
+    throw err;
+  }
+
+  const collected = [];
+  const attempts = [
+    ['post', `/chat/findContacts/${encodeURIComponent(name)}`, {}],
+    ['post', `/chat/findChats/${encodeURIComponent(name)}`, {}],
+    ['get', `/chat/findContacts/${encodeURIComponent(name)}`],
+  ];
+  let lastError = null;
+  for (const [method, url, body] of attempts) {
+    try {
+      collected.push(...asContactArray(await request(method, url, body)));
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!collected.length && lastError) {
+    const err = new Error('Could not load WhatsApp numbers. Try again after WhatsApp is connected.');
+    err.status = lastError.status || 502;
+    throw err;
+  }
+  return collected;
+}

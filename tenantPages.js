@@ -265,6 +265,12 @@ export function tenantDashboardPage() {
           <div class="pick-list" id="bulkContactsList" style="margin-top:10px"></div>
         </div>
 
+        <div class="opt-card" id="bulkWaNumbersCard" hidden>
+          <h3>WhatsApp numbers</h3>
+          <p class="meta" id="bulkWaNumbersMeta">Loading numbers from WhatsApp…</p>
+          <div class="pick-list" id="bulkWaNumbersList"></div>
+        </div>
+
         <div class="opt-card">
           <h3>Paste numbers</h3>
           <textarea id="bulkPaste" placeholder="9876543210, 919876543210&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
@@ -411,12 +417,20 @@ export function tenantDashboardPage() {
         document.getElementById('alertPhone').value = t.alert_phone || '';
         fillQuickReplies(t.quick_replies, t.business_category);
         const bulkCard = document.getElementById('bulkCard');
+        const waNumbersCard = document.getElementById('bulkWaNumbersCard');
         if (t.bulk_enabled === true) {
           bulkCard.hidden = false;
           setupBulkUi();
           loadBulkContacts();
+          if (t.whatsapp_fetch_enabled === true) {
+            waNumbersCard.hidden = false;
+            loadBulkWaNumbers();
+          } else {
+            waNumbersCard.hidden = true;
+          }
         } else {
           bulkCard.hidden = true;
+          waNumbersCard.hidden = true;
         }
       }
 
@@ -761,6 +775,7 @@ export function tenantDashboardPage() {
 
       const bulkSelected = new Map();
       let bulkContacts = [];
+      let bulkWaNumbers = [];
       let bulkUiReady = false;
 
       function bulkLabel(item) {
@@ -790,6 +805,7 @@ export function tenantDashboardPage() {
             bulkSelected.delete(btn.getAttribute('data-remove'));
             renderBulkSelected();
             renderBulkContacts();
+            renderBulkWaNumbers();
           };
         });
       }
@@ -806,6 +822,7 @@ export function tenantDashboardPage() {
         }
         renderBulkSelected();
         renderBulkContacts();
+        renderBulkWaNumbers();
       }
 
       function renderBulkContacts() {
@@ -834,9 +851,67 @@ export function tenantDashboardPage() {
             else {
               bulkSelected.delete(phone);
               renderBulkSelected();
+              renderBulkWaNumbers();
             }
           };
         });
+      }
+
+      function renderBulkWaNumbers() {
+        const card = document.getElementById('bulkWaNumbersCard');
+        if (!card || card.hidden) return;
+        const box = document.getElementById('bulkWaNumbersList');
+        const meta = document.getElementById('bulkWaNumbersMeta');
+        if (!bulkWaNumbers.length) {
+          if (meta && !meta.dataset.error) {
+            meta.textContent = 'No personal WhatsApp numbers found on this linked account.';
+          }
+          box.innerHTML = '';
+          return;
+        }
+        meta.dataset.error = '';
+        meta.textContent = bulkWaNumbers.length + ' number' + (bulkWaNumbers.length === 1 ? '' : 's') + ' from the linked WhatsApp account. Check a box to add it.';
+        box.innerHTML = bulkWaNumbers.map((c) => {
+          const checked = bulkSelected.has(c.phone) ? ' checked' : '';
+          return '<label class="pick-item"><input type="checkbox" data-wa-phone="' + htmlEsc(c.phone) + '"' + checked + ' />' +
+            '<span><strong>' + htmlEsc(c.name || c.phone) + '</strong>' +
+            (c.name ? '<div class="sub meta">' + htmlEsc(c.phone) + '</div>' : '') +
+            '</span></label>';
+        }).join('');
+        box.querySelectorAll('input[type=checkbox]').forEach((boxEl) => {
+          boxEl.onchange = () => {
+            const phone = boxEl.getAttribute('data-wa-phone');
+            const contact = bulkWaNumbers.find((c) => c.phone === phone);
+            if (boxEl.checked) addBulkRecipients([contact || { phone }], 'whatsapp');
+            else {
+              bulkSelected.delete(phone);
+              renderBulkSelected();
+              renderBulkContacts();
+            }
+          };
+        });
+      }
+
+      async function loadBulkWaNumbers() {
+        const card = document.getElementById('bulkWaNumbersCard');
+        const meta = document.getElementById('bulkWaNumbersMeta');
+        if (!card || card.hidden) return;
+        meta.dataset.error = '';
+        meta.textContent = 'Loading numbers from WhatsApp…';
+        try {
+          const res = await fetch('/api/tenant/bulk/whatsapp-numbers');
+          const data = await res.json();
+          if (res.status === 403) {
+            card.hidden = true;
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp numbers');
+          bulkWaNumbers = data.numbers || [];
+          renderBulkWaNumbers();
+        } catch (err) {
+          meta.dataset.error = '1';
+          meta.textContent = err.message || 'Could not load WhatsApp numbers';
+        }
       }
 
       async function loadBulkContacts() {
@@ -915,6 +990,7 @@ export function tenantDashboardPage() {
           for (const c of bulkContacts) bulkSelected.delete(c.phone);
           renderBulkSelected();
           renderBulkContacts();
+          renderBulkWaNumbers();
         };
         document.getElementById('bulkRefreshContactsBtn').onclick = () => loadBulkContacts();
         document.getElementById('bulkSendBtn').onclick = startBulkSend;

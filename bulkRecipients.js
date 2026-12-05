@@ -202,3 +202,55 @@ export function mergeSavedContacts({ chats = [], leads = [] } = {}) {
     return tb - ta;
   });
 }
+
+function rawJidFromContact(item) {
+  if (!item || typeof item !== 'object') return String(item || '');
+  const id = item.remoteJid || item.id || item.jid || item.wuid || item.number || item.phone || '';
+  if (id && typeof id === 'object') {
+    return String(id._serialized || id.user || id.id || '');
+  }
+  return String(id);
+}
+
+export function isExcludedWhatsAppJid(jid) {
+  const raw = String(jid || '').toLowerCase();
+  if (!raw) return true;
+  return (
+    raw.endsWith('@g.us') ||
+    raw.includes('@g.us') ||
+    raw === 'status@broadcast' ||
+    raw.includes('@broadcast') ||
+    raw.includes('status@') ||
+    raw.includes('@newsletter')
+  );
+}
+
+export function normalizeWhatsAppFetchEntries(rawItems = []) {
+  const map = new Map();
+  for (const item of rawItems) {
+    const jid = rawJidFromContact(item);
+    if (isExcludedWhatsAppJid(jid)) continue;
+    const phone = normalizeBulkPhone(
+      jid.split('@')[0] || item?.phone || item?.number || ''
+    );
+    if (!phone) continue;
+    const name = String(
+      item?.pushName ||
+        item?.pushname ||
+        item?.notify ||
+        item?.verifiedName ||
+        item?.name ||
+        item?.ownerName ||
+        ''
+    ).trim();
+    const prev = map.get(phone);
+    if (!prev) {
+      map.set(phone, { phone, name, source: 'whatsapp' });
+    } else if (name && !prev.name) {
+      prev.name = name;
+    }
+  }
+  return [...map.values()].sort((a, b) =>
+    String(a.name || a.phone).localeCompare(String(b.name || b.phone))
+  );
+}

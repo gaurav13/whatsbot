@@ -90,6 +90,16 @@ export function superAdminDashboardHtml() {
     button.danger { background:#7f1d1d; }
     .toolbar button { appearance:none; border:0; border-radius:9px; padding:8px 12px; font:inherit; font-size:.8rem; font-weight:650; cursor:pointer; color:#fff; background:#243142; }
     .empty { color:var(--muted); padding:18px 4px; }
+    .feat-count { display:inline-block; margin-left:6px; min-width:1.25em; padding:1px 7px; border-radius:999px; background:#1d4ed8; font-size:.72rem; }
+    .modal { position:fixed; inset:0; background:rgba(4,10,18,.72); display:grid; place-items:center; padding:16px; z-index:40; }
+    .modal[hidden] { display:none !important; }
+    .modal-card { width:min(480px,100%); background:#121b25; border:1px solid var(--line); border-radius:16px; padding:18px 18px 14px; }
+    .modal-card h2 { margin:0 0 4px; font-size:1.1rem; }
+    .feat-row { display:flex; gap:12px; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+    .feat-row:last-of-type { border-bottom:0; }
+    .feat-row button { appearance:none; border:0; border-radius:9px; padding:8px 12px; font:inherit; font-size:.8rem; font-weight:650; cursor:pointer; color:#fff; white-space:nowrap; }
+    .feat-row button.feat-enable { background:#2563eb; }
+    .feat-row button.feat-disable { background:#059669; }
     @media (max-width: 960px) {
       .tenant-grid { grid-template-columns: 1fr 1fr; }
     }
@@ -116,8 +126,65 @@ export function superAdminDashboardHtml() {
     </div>
     <div class="tenants" id="rows"><div class="empty">Loading…</div></div>
   </div>
+  <div class="modal" id="featuresModal" hidden>
+    <div class="modal-card" id="featuresCard">
+      <h2>Features — <span id="featuresBiz">Tenant</span></h2>
+      <p class="sub">Add-on tools for this workspace. They stay off until you enable them.</p>
+      <div class="feat-row">
+        <div>
+          <strong>Bulk Sender</strong>
+          <div class="email">CSV, saved chats, and campaign sending on the client dashboard.</div>
+        </div>
+        <button type="button" id="featBulkBtn" class="feat-enable">Enable Bulk Sender</button>
+      </div>
+      <div class="feat-row">
+        <div>
+          <strong>WhatsApp Numbers Box</strong>
+          <div class="email">Lets this client fetch and browse WhatsApp numbers. Dashboard UI comes in a later step.</div>
+        </div>
+        <button type="button" id="featFetchBtn" class="feat-enable">Enable WhatsApp Numbers Box</button>
+      </div>
+      <div class="actions" style="border:0;padding-top:8px;margin-top:4px">
+        <button class="secondary" type="button" id="featuresCloseBtn">Close</button>
+      </div>
+    </div>
+  </div>
   <script>
     const msg = document.getElementById('msg');
+    let lastTenants = [];
+    let featuresId = null;
+
+    function featureCount(t) {
+      return (t.bulk_enabled === true ? 1 : 0) + (t.whatsapp_fetch_enabled === true ? 1 : 0);
+    }
+
+    function tenantById(id) {
+      return lastTenants.find((t) => String(t.id) === String(id));
+    }
+
+    function fillFeaturesModal(t) {
+      if (!t) return;
+      document.getElementById('featuresBiz').textContent = t.business_name || 'Tenant';
+      const bulkBtn = document.getElementById('featBulkBtn');
+      const fetchBtn = document.getElementById('featFetchBtn');
+      bulkBtn.textContent = t.bulk_enabled ? 'Disable Bulk Sender' : 'Enable Bulk Sender';
+      bulkBtn.className = t.bulk_enabled ? 'feat-disable' : 'feat-enable';
+      fetchBtn.textContent = t.whatsapp_fetch_enabled ? 'Disable WhatsApp Numbers Box' : 'Enable WhatsApp Numbers Box';
+      fetchBtn.className = t.whatsapp_fetch_enabled ? 'feat-disable' : 'feat-enable';
+    }
+
+    function openFeatures(id) {
+      const t = tenantById(id);
+      if (!t) return;
+      featuresId = id;
+      fillFeaturesModal(t);
+      document.getElementById('featuresModal').hidden = false;
+    }
+
+    function closeFeatures() {
+      featuresId = null;
+      document.getElementById('featuresModal').hidden = true;
+    }
     const TENANT_AI_PROVIDERS = ${JSON.stringify(TENANT_AI_PROVIDERS)};
     const MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)};
     const CATEGORY_LABELS = ${JSON.stringify(
@@ -146,6 +213,8 @@ export function superAdminDashboardHtml() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       const tenants = data.tenants || [];
+      lastTenants = tenants;
+      if (featuresId) fillFeaturesModal(tenantById(featuresId));
       if (!tenants.length) {
         body.innerHTML = '<div class="empty">No tenants yet.</div>';
         return;
@@ -166,10 +235,7 @@ export function superAdminDashboardHtml() {
           MODEL_CATALOG.filter((m) => ['deepseek', 'groq', 'gemini', 'anthropic'].includes(m.provider))
             .map((m) => ({ id: m.id, label: m.label }))
         );
-        const bulkOn = t.bulk_enabled === true;
-        const bulkBadge = bulkOn
-          ? badge('Bulk sender on', 'ok')
-          : badge('Bulk sender off', 'warn');
+        const featsOn = featureCount(t);
         const expired = t.plan_expires_at && new Date(t.plan_expires_at).getTime() < Date.now();
         const acct = !t.is_active || expired
           ? badge(expired ? 'Expired' : 'Disabled', 'err')
@@ -196,12 +262,15 @@ export function superAdminDashboardHtml() {
             '<div class="field-row"><label>Msg</label><input class="mini msg-quota" type="number" min="0" value="' + (t.message_quota || 0) + '" />' +
             '<label>Used</label><input class="mini msg-used" type="number" min="0" value="' + (t.messages_used || 0) + '" /></div>' +
             '<div class="email">Left ' + t.remaining + ' tok · ' + (t.messages_remaining || 0) + ' msg</div></div>' +
-            '<div><span class="col-label">Plan</span>' + acct + '<br>' + bulkBadge +
+            '<div><span class="col-label">Plan</span>' + acct +
+            (featsOn ? '<br>' + badge(featsOn + ' feature' + (featsOn === 1 ? '' : 's') + ' on', 'ok') : '') +
             '<input class="expires" type="datetime-local" value="' + expiresVal + '" style="margin-top:6px" />' +
             '<div class="email">Reset ' + resetLabel + '</div></div>' +
           '</div>' +
           '<div class="actions">' +
             '<button type="button" data-act="opendash">Open Dashboard</button>' +
+            '<button type="button" data-act="features">Features' +
+              (featsOn ? '<span class="feat-count">' + featsOn + '</span>' : '') + '</button>' +
             '<button type="button" data-act="save">Save</button>' +
             '<button class="secondary" type="button" data-act="renew">+30 Days Renew</button>' +
             '<button class="secondary" type="button" data-act="reset">Reset used</button>' +
@@ -209,8 +278,6 @@ export function superAdminDashboardHtml() {
             (t.is_platform
               ? ''
               : '<button type="button" data-act="activatewa">' + (waPending ? 'Activate WhatsApp' : 'Deactivate WhatsApp') + '</button>') +
-            '<button type="button" data-act="bulksender"' + (bulkOn ? ' class="danger"' : '') + '>' +
-              (bulkOn ? 'Disable Bulk Sender' : 'Enable Bulk Sender') + '</button>' +
             '<button class="danger" type="button" data-act="disconnect">Disconnect WA</button>' +
             '<button class="danger" type="button" data-act="resetwa">Reset Session &amp; Re-link</button>' +
             (t.is_platform
@@ -236,7 +303,11 @@ export function superAdminDashboardHtml() {
       msg.textContent = 'Saving…';
       try {
         let res;
-        if (act === 'opendash') {
+        if (act === 'features') {
+          msg.textContent = '';
+          openFeatures(id);
+          return;
+        } else if (act === 'opendash') {
           res = await fetch('/api/admin/tenants/' + id + '/impersonate', { method: 'POST' });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Could not open dashboard');
@@ -276,13 +347,6 @@ export function superAdminDashboardHtml() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_active: !disable })
           });
-        } else if (act === 'bulksender') {
-          const disableBulk = btn.textContent.indexOf('Disable Bulk') !== -1;
-          res = await fetch('/api/admin/tenants/' + id + '/bulk-access', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enabled: !disableBulk })
-          });
         } else if (act === 'activatewa') {
           const deactivate = btn.textContent.includes('Deactivate');
           res = await fetch('/api/admin/tenants/' + id + '/whatsapp-access', {
@@ -315,6 +379,34 @@ export function superAdminDashboardHtml() {
       }
     }
 
+    async function toggleFeature(kind) {
+      if (!featuresId) return;
+      const t = tenantById(featuresId);
+      if (!t) return;
+      const enabling = kind === 'bulk' ? !t.bulk_enabled : !t.whatsapp_fetch_enabled;
+      const path = kind === 'bulk' ? '/bulk-access' : '/whatsapp-fetch-access';
+      msg.textContent = 'Saving…';
+      try {
+        const res = await fetch('/api/admin/tenants/' + featuresId + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: enabling })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        msg.textContent = 'Updated';
+        await loadTenants();
+      } catch (err) {
+        msg.textContent = err.message;
+      }
+    }
+
+    document.getElementById('featBulkBtn').onclick = () => toggleFeature('bulk');
+    document.getElementById('featFetchBtn').onclick = () => toggleFeature('fetch');
+    document.getElementById('featuresCloseBtn').onclick = closeFeatures;
+    document.getElementById('featuresModal').onclick = (e) => {
+      if (e.target.id === 'featuresModal') closeFeatures();
+    };
     document.getElementById('reloadBtn').onclick = loadTenants;
     loadTenants();
     setInterval(loadTenants, 15000);
