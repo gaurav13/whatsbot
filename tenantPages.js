@@ -69,7 +69,14 @@ const shell = (title, body) => `<!doctype html>
     .toggle input { width:auto; }
     .opt-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:#0e1620; }
     .opt-card h3 { margin:0 0 8px; font-size:.95rem; color:#9fd4ff; }
-    .pick-list { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; }
+    .pick-list { max-height:180px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#0e1620; }
+    .bulk-grid { display:grid; grid-template-columns: 1.15fr .85fr; gap:12px; align-items:start; margin-bottom:12px; }
+    @media (max-width:720px) { .bulk-grid { grid-template-columns: 1fr; } }
+    .subtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+    .subtabs button { background:#182433; color:var(--muted); box-shadow:none; padding:7px 11px; font-size:.82rem; }
+    .subtabs button.active { background:var(--accent); color:#fff; }
+    .src-panel[hidden] { display:none !important; }
+    #bulkSelectedList { max-height:240px; overflow:auto; }
     .pick-item { display:flex; gap:10px; align-items:flex-start; padding:8px 2px; border-bottom:1px solid #223344; font-size:.9rem; }
     .pick-item:last-child { border-bottom:0; }
     .pick-item input { width:auto; margin-top:3px; }
@@ -270,37 +277,41 @@ export function tenantDashboardPage() {
         <h2 style="margin:0 0 10px;font-size:1.05rem">Bulk Messaging</h2>
         <p class="meta">Pick recipients, write a message, then send slowly with pauses so WhatsApp is less likely to flag the number. Max 100 recipients per campaign.</p>
 
+        <div class="bulk-grid">
         <div class="opt-card">
-          <h3>Upload CSV</h3>
-          <p class="meta">Use a <code>phone</code> column (optional <code>name</code>). Extra columns are ignored.</p>
-          <input id="bulkCsvFile" type="file" accept=".csv,text/csv" />
-          <p class="meta" id="bulkCsvStatus"></p>
-        </div>
-
-        <div class="opt-card">
-          <h3>Saved chats &amp; leads</h3>
-          <p class="meta" id="bulkContactsMeta">Loading saved numbers…</p>
-          <div class="row" style="margin-top:0">
-            <button id="bulkSelectAllBtn" class="secondary" type="button">Select all</button>
-            <button id="bulkClearSavedBtn" class="secondary" type="button">Clear</button>
-            <button id="bulkRefreshContactsBtn" class="secondary" type="button">Refresh</button>
+          <h3>Add recipients</h3>
+          <div class="subtabs" id="bulkSrcTabs">
+            <button type="button" data-src="saved" class="active">Saved chats</button>
+            <button type="button" data-src="wa" id="bulkSrcWaTab" hidden>WhatsApp numbers</button>
+            <button type="button" data-src="csv">CSV</button>
+            <button type="button" data-src="paste">Paste</button>
           </div>
-          <div class="pick-list" id="bulkContactsList" style="margin-top:10px"></div>
-        </div>
-
-        <div class="opt-card" id="bulkWaNumbersCard" hidden>
-          <h3>WhatsApp numbers</h3>
-          <p class="meta" id="bulkWaNumbersMeta">Loading numbers from WhatsApp…</p>
-          <div class="pick-list" id="bulkWaNumbersList"></div>
-        </div>
-
-        <div class="opt-card">
-          <h3>Paste numbers</h3>
-          <textarea id="bulkPaste" placeholder="9876543210, 919876543210&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
-          <div class="row">
-            <button id="bulkPasteBtn" class="secondary" type="button">Add pasted numbers</button>
+          <div class="src-panel" id="bulkSrc-saved">
+            <p class="meta" id="bulkContactsMeta">Loading saved numbers…</p>
+            <div class="row" style="margin-top:0">
+              <button id="bulkSelectAllBtn" class="secondary" type="button">Select all</button>
+              <button id="bulkClearSavedBtn" class="secondary" type="button">Clear</button>
+              <button id="bulkRefreshContactsBtn" class="secondary" type="button">Refresh</button>
+            </div>
+            <div class="pick-list" id="bulkContactsList" style="margin-top:10px"></div>
           </div>
-          <p class="meta" id="bulkPasteStatus"></p>
+          <div class="src-panel" id="bulkWaNumbersCard" hidden>
+            <p class="meta" id="bulkWaNumbersMeta">Loading numbers from WhatsApp…</p>
+            <input id="bulkWaFilter" placeholder="Search name or phone" style="margin:8px 0" />
+            <div class="pick-list" id="bulkWaNumbersList"></div>
+          </div>
+          <div class="src-panel" id="bulkSrc-csv" hidden>
+            <p class="meta">Use a <code>phone</code> column (optional <code>name</code>). Extra columns are ignored.</p>
+            <input id="bulkCsvFile" type="file" accept=".csv,text/csv" />
+            <p class="meta" id="bulkCsvStatus"></p>
+          </div>
+          <div class="src-panel" id="bulkSrc-paste" hidden>
+            <textarea id="bulkPaste" placeholder="9876543210, 919876543210&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
+            <div class="row">
+              <button id="bulkPasteBtn" class="secondary" type="button">Add pasted numbers</button>
+            </div>
+            <p class="meta" id="bulkPasteStatus"></p>
+          </div>
         </div>
 
         <div class="opt-card">
@@ -308,11 +319,12 @@ export function tenantDashboardPage() {
           <p class="meta" id="bulkSelectedEmpty">No numbers selected yet.</p>
           <div id="bulkSelectedList"></div>
         </div>
+        </div>
 
         <div class="opt-card">
           <h3>Message</h3>
           <p class="meta">Use <code>{name}</code> to insert the contact name. If a number has no name, that placeholder is removed cleanly.</p>
-          <textarea id="bulkMessage" placeholder="Hi {name}, this is a quick update from our team." style="min-height:110px"></textarea>
+          <textarea id="bulkMessage" placeholder="Hi {name}, this is a quick update from our team." style="min-height:90px"></textarea>
           <div class="row">
             <button id="bulkSendBtn" type="button">Send Bulk Messages</button>
             <button id="bulkStopBtn" class="secondary" type="button" hidden>Stop Sending</button>
@@ -470,13 +482,18 @@ export function tenantDashboardPage() {
         if (t.bulk_enabled === true) {
           setupBulkUi();
           loadBulkContacts();
+          const waTab = document.getElementById('bulkSrcWaTab');
           if (t.whatsapp_fetch_enabled === true) {
-            waNumbersCard.hidden = false;
+            if (waTab) waTab.hidden = false;
             loadBulkWaNumbers();
           } else {
+            if (waTab) waTab.hidden = true;
             waNumbersCard.hidden = true;
+            if (currentBulkSrc === 'wa') showBulkSrc('saved');
           }
         } else {
+          const waTab = document.getElementById('bulkSrcWaTab');
+          if (waTab) waTab.hidden = true;
           waNumbersCard.hidden = true;
           if (currentDashTab === 'bulk') showDashTab('setup');
         }
@@ -827,6 +844,25 @@ export function tenantDashboardPage() {
       let bulkContacts = [];
       let bulkWaNumbers = [];
       let bulkUiReady = false;
+      let currentBulkSrc = 'saved';
+
+      function showBulkSrc(id) {
+        const allowed = ['saved', 'wa', 'csv', 'paste'];
+        let src = allowed.includes(id) ? id : 'saved';
+        if (src === 'wa' && document.getElementById('bulkSrcWaTab')?.hidden) src = 'saved';
+        currentBulkSrc = src;
+        document.querySelectorAll('#bulkSrcTabs button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.src === src);
+        });
+        const saved = document.getElementById('bulkSrc-saved');
+        const wa = document.getElementById('bulkWaNumbersCard');
+        const csv = document.getElementById('bulkSrc-csv');
+        const paste = document.getElementById('bulkSrc-paste');
+        if (saved) saved.hidden = src !== 'saved';
+        if (wa) wa.hidden = src !== 'wa';
+        if (csv) csv.hidden = src !== 'csv';
+        if (paste) paste.hidden = src !== 'paste';
+      }
 
       function bulkLabel(item) {
         return (item.name ? item.name + ' · ' : '') + item.phone;
@@ -908,20 +944,33 @@ export function tenantDashboardPage() {
       }
 
       function renderBulkWaNumbers() {
-        const card = document.getElementById('bulkWaNumbersCard');
-        if (!card || card.hidden) return;
         const box = document.getElementById('bulkWaNumbersList');
         const meta = document.getElementById('bulkWaNumbersMeta');
+        if (!box || !meta) return;
         if (!bulkWaNumbers.length) {
-          if (meta && !meta.dataset.error) {
+          if (!meta.dataset.error) {
             meta.textContent = 'No personal WhatsApp numbers found on this linked account.';
           }
           box.innerHTML = '';
           return;
         }
+        const q = String(document.getElementById('bulkWaFilter')?.value || '').trim().toLowerCase();
+        const qDigits = q.replace(/\D/g, '');
+        const shown = !q
+          ? bulkWaNumbers
+          : bulkWaNumbers.filter((c) => {
+              const name = String(c.name || '').toLowerCase();
+              const phone = String(c.phone || '');
+              return name.includes(q) || phone.includes(q) || (qDigits && phone.includes(qDigits));
+            });
         meta.dataset.error = '';
-        meta.textContent = bulkWaNumbers.length + ' number' + (bulkWaNumbers.length === 1 ? '' : 's') + ' from the linked WhatsApp account. Check a box to add it.';
-        box.innerHTML = bulkWaNumbers.map((c) => {
+        meta.textContent = shown.length + (q ? ' matching' : '') + ' of ' + bulkWaNumbers.length +
+          ' WhatsApp number' + (bulkWaNumbers.length === 1 ? '' : 's') + '. Check a box to add it.';
+        if (!shown.length) {
+          box.innerHTML = '<p class="meta">No matches. Try another name or number.</p>';
+          return;
+        }
+        box.innerHTML = shown.map((c) => {
           const checked = bulkSelected.has(c.phone) ? ' checked' : '';
           return '<label class="pick-item"><input type="checkbox" data-wa-phone="' + htmlEsc(c.phone) + '"' + checked + ' />' +
             '<span><strong>' + htmlEsc(c.name || c.phone) + '</strong>' +
@@ -943,16 +992,18 @@ export function tenantDashboardPage() {
       }
 
       async function loadBulkWaNumbers() {
-        const card = document.getElementById('bulkWaNumbersCard');
+        const tab = document.getElementById('bulkSrcWaTab');
         const meta = document.getElementById('bulkWaNumbersMeta');
-        if (!card || card.hidden) return;
+        if (!tab || tab.hidden || !meta) return;
         meta.dataset.error = '';
         meta.textContent = 'Loading numbers from WhatsApp…';
         try {
           const res = await fetch('/api/tenant/bulk/whatsapp-numbers');
           const data = await res.json();
           if (res.status === 403) {
-            card.hidden = true;
+            tab.hidden = true;
+            document.getElementById('bulkWaNumbersCard').hidden = true;
+            if (currentBulkSrc === 'wa') showBulkSrc('saved');
             return;
           }
           if (!res.ok) throw new Error(data.error || 'Could not load WhatsApp numbers');
@@ -1044,6 +1095,12 @@ export function tenantDashboardPage() {
           renderBulkWaNumbers();
         };
         document.getElementById('bulkRefreshContactsBtn').onclick = () => loadBulkContacts();
+        document.getElementById('bulkSrcTabs').onclick = (e) => {
+          const btn = e.target.closest('button[data-src]');
+          if (!btn || btn.hidden) return;
+          showBulkSrc(btn.dataset.src);
+        };
+        document.getElementById('bulkWaFilter').addEventListener('input', () => renderBulkWaNumbers());
         document.getElementById('bulkSendBtn').onclick = startBulkSend;
         document.getElementById('bulkStopBtn').onclick = stopBulkSend;
         renderBulkSelected();
