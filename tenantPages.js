@@ -34,6 +34,13 @@ const shell = (title, body) => `<!doctype html>
     .ok { color:var(--ok); }
     .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
     .nav { display:flex; gap:14px; flex-wrap:wrap; margin-bottom:16px; }
+    .summary-bar { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; align-items:flex-start; margin-bottom:4px; }
+    .summary-bar h1 { margin:0 0 4px; }
+    .summary-bar .sub { margin:0; }
+    .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:14px 0 18px; padding:5px; background:#121b25; border:1px solid var(--line); border-radius:14px; }
+    .tabs button { background:#182433; color:var(--muted); box-shadow:none; padding:9px 14px; }
+    .tabs button.active { background:linear-gradient(180deg,#3b82f6,var(--accent)); color:#fff; }
+    .tab-panel[hidden] { display:none !important; }
     .qr { width:280px; height:280px; background:#0e1620; border-radius:12px; display:grid; place-items:center; overflow:hidden; }
     .qr img { width:100%; height:100%; object-fit:contain; }
     .meta { color:var(--muted); font-size:.9rem; }
@@ -143,11 +150,23 @@ export function tenantDashboardPage() {
         <span id="adminViewText">Viewing as a client</span>
         <a href="/admin/exit-dashboard"><button type="button">Back to Admin</button></a>
       </div>
-      <h1><span id="biz">Your workspace</span> <span class="pill warn" id="waAccessPill">Checking…</span></h1>
-      <p class="sub" id="meta">Loading…</p>
+      <div class="summary-bar">
+        <div>
+          <h1><span id="biz">Your workspace</span> <span class="pill warn" id="waAccessPill">Checking…</span></h1>
+          <p class="sub" id="meta">Loading…</p>
+        </div>
+        <p class="meta" id="summaryQuota" style="margin:6px 0 0;max-width:420px;text-align:right"></p>
+      </div>
+      <nav class="tabs" id="dashTabs">
+        <button type="button" data-tab="setup" class="active">Setup / AI</button>
+        <button type="button" data-tab="whatsapp">WhatsApp</button>
+        <button type="button" data-tab="bulk" id="tabBulk" hidden>Bulk Messaging</button>
+        <button type="button" data-tab="leads">Leads &amp; Logs</button>
+      </nav>
 
+      <div class="tab-panel" id="panel-setup">
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">1) Business & API keys</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Business &amp; API keys</h2>
         <label>Business name</label><input id="businessName" />
         <label>Phone number</label><input id="phone" type="tel" required />
         <label>Email (optional)</label><input id="email" type="email" />
@@ -182,7 +201,7 @@ export function tenantDashboardPage() {
       </div>
 
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">2) Knowledge base &amp; business profile</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Knowledge base &amp; business profile</h2>
         <p class="meta">The bot answers using this description and FAQ (or an uploaded PDF / Word / text file) instead of a global template.</p>
         <label>Business description / custom instructions</label>
         <textarea id="businessDescription" placeholder="Who you are, what you sell, tone of voice, what the bot should never do…"></textarea>
@@ -196,7 +215,7 @@ export function tenantDashboardPage() {
       </div>
 
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">3) Services Menu</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Services menu</h2>
         <p class="meta">When someone says <strong>Hi</strong>, WhatsApp sends your welcome plus a numbered list of services. They reply <strong>1, 2, 3…</strong> (or a keyword) to get that service’s details. Add as many services as you need.</p>
         <label class="toggle"><input id="qrEnabled" type="checkbox" /> Show the services list after the welcome message</label>
         <div class="row">
@@ -216,7 +235,7 @@ export function tenantDashboardPage() {
       </div>
 
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">4) Preview customer replies</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Preview customer replies</h2>
         <p class="meta" id="previewHint">See the same style of WhatsApp message your customers will get — welcome first, then try a question.</p>
         <div class="phone">
           <div class="phone-bar"><span id="previewPhoneName">Your WhatsApp assistant</span><span>preview</span></div>
@@ -231,9 +250,11 @@ export function tenantDashboardPage() {
         </div>
         <p class="meta" id="previewStatus"></p>
       </div>
+      </div>
 
+      <div class="tab-panel" id="panel-whatsapp" hidden>
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">5) Link WhatsApp</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Link WhatsApp</h2>
         <div class="banner warn" id="waPendingBanner" hidden>Your WhatsApp QR / connection is pending admin activation. You can use the dashboard, but scanning a QR is blocked until an administrator activates this workspace.</div>
         <p class="meta" id="waStatus">Checking connection…</p>
         <div class="qr" id="qrBox">QR appears here after you start a session</div>
@@ -242,9 +263,11 @@ export function tenantDashboardPage() {
           <button id="logoutWaBtn" class="secondary" type="button">Reset session &amp; new QR</button>
         </div>
       </div>
+      </div>
 
-      <div class="card" id="bulkCard" hidden>
-        <h2 style="margin:0 0 10px;font-size:1.05rem">6) Bulk Messaging</h2>
+      <div class="tab-panel" id="panel-bulk" hidden>
+      <div class="card" id="bulkCard">
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Bulk Messaging</h2>
         <p class="meta">Pick recipients, write a message, then send slowly with pauses so WhatsApp is less likely to flag the number. Max 100 recipients per campaign.</p>
 
         <div class="opt-card">
@@ -311,9 +334,11 @@ export function tenantDashboardPage() {
           <div id="bulkHistoryList"></div>
         </div>
       </div>
+      </div>
 
+      <div class="tab-panel" id="panel-leads" hidden>
       <div class="card">
-        <h2 style="margin:0 0 10px;font-size:1.05rem">7) Leads</h2>
+        <h2 style="margin:0 0 10px;font-size:1.05rem">Leads</h2>
         <p class="meta">Captured when a visitor finishes a booking flow or shares a name and phone number.</p>
         <div class="row">
           <button id="refreshLeadsBtn" class="secondary" type="button">Refresh</button>
@@ -335,8 +360,29 @@ export function tenantDashboardPage() {
           </table>
         </div>
       </div>
+      </div>
     </div>
     <script>
+      let currentDashTab = 'setup';
+      function showDashTab(id) {
+        const allowed = ['setup', 'whatsapp', 'bulk', 'leads'];
+        let tab = allowed.includes(id) ? id : 'setup';
+        if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = 'setup';
+        currentDashTab = tab;
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.hidden = panel.id !== 'panel-' + tab;
+        });
+        document.querySelectorAll('#dashTabs button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
+        try { history.replaceState(null, '', '#' + tab); } catch (e) {}
+      }
+      document.getElementById('dashTabs').onclick = (e) => {
+        const btn = e.target.closest('button[data-tab]');
+        if (!btn || btn.hidden) return;
+        showDashTab(btn.dataset.tab);
+      };
+
       function htmlEsc(value) {
         return String(value == null ? '' : value)
           .replace(/&/g, '&amp;')
@@ -390,12 +436,14 @@ export function tenantDashboardPage() {
           keyMeta.textContent = 'No tenant key on file — using the platform master key for this provider.';
           keyMeta.className = 'meta';
         }
-        document.getElementById('quotaMeta').textContent =
+        const quotaLine =
           'Messages used: ' + (t.messages_used || 0) + ' / ' + (t.message_quota || 0) +
           ' · Platform tokens: ' + t.tokens_used + ' / ' + t.token_quota +
           (t.plan_expires_at ? ' · Plan expires ' + new Date(t.plan_expires_at).toLocaleDateString() : '') +
           (t.is_active === false ? ' · Account inactive' : '') +
           (t.whatsapp_enabled ? ' · WhatsApp: activated' : ' · WhatsApp: pending admin activation');
+        document.getElementById('quotaMeta').textContent = quotaLine;
+        document.getElementById('summaryQuota').textContent = quotaLine;
         const pill = document.getElementById('waAccessPill');
         const pending = t.whatsapp_enabled !== true && !t.is_platform;
         pill.textContent = pending ? 'WhatsApp pending activation' : 'WhatsApp activated';
@@ -416,10 +464,10 @@ export function tenantDashboardPage() {
           : 'No file uploaded yet';
         document.getElementById('alertPhone').value = t.alert_phone || '';
         fillQuickReplies(t.quick_replies, t.business_category);
-        const bulkCard = document.getElementById('bulkCard');
+        const tabBulk = document.getElementById('tabBulk');
         const waNumbersCard = document.getElementById('bulkWaNumbersCard');
+        tabBulk.hidden = t.bulk_enabled !== true;
         if (t.bulk_enabled === true) {
-          bulkCard.hidden = false;
           setupBulkUi();
           loadBulkContacts();
           if (t.whatsapp_fetch_enabled === true) {
@@ -429,9 +477,11 @@ export function tenantDashboardPage() {
             waNumbersCard.hidden = true;
           }
         } else {
-          bulkCard.hidden = true;
           waNumbersCard.hidden = true;
+          if (currentDashTab === 'bulk') showDashTab('setup');
         }
+        const hashTab = (location.hash || '').replace(/^#/, '');
+        showDashTab(hashTab || currentDashTab || 'setup');
       }
 
       const QR_MAX = 20;
@@ -921,7 +971,8 @@ export function tenantDashboardPage() {
           const res = await fetch('/api/tenant/bulk/contacts');
           const data = await res.json();
           if (res.status === 403) {
-            document.getElementById('bulkCard').hidden = true;
+            document.getElementById('tabBulk').hidden = true;
+            if (currentDashTab === 'bulk') showDashTab('setup');
             return;
           }
           if (!res.ok) throw new Error(data.error || 'Could not load contacts');
