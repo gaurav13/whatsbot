@@ -110,7 +110,10 @@ const shell = (title, body) => `<!doctype html>
     .modal-card h2 { margin:0 0 8px; font-size:1.08rem; }
     #remTableWrap { min-width:0; max-width:100%; }
     #remTable td, #remTable th { overflow-wrap:anywhere; word-break:break-word; }
-    #remPreview { white-space:pre-wrap; min-height:0; }
+    #remPreview { white-space:pre-wrap; min-height:0; overflow-wrap:anywhere; word-break:break-word; }
+    .rem-due-row { display:flex; gap:8px; align-items:center; min-width:0; max-width:100%; }
+    .rem-due-row input[type=date] { flex:1 1 auto; min-width:0; max-width:100%; }
+    .rem-due-row button { flex:0 0 auto; }
     #panel-setup { min-width:0; max-width:100%; overflow-x:hidden; }
     .ai-key-grid { display:grid; gap:10px; min-width:0; max-width:100%; margin:10px 0 4px; }
     .ai-key-row { min-width:0; max-width:100%; }
@@ -504,6 +507,12 @@ export function tenantDashboardPage() {
             <label>Remind every N days while unpaid</label>
             <input id="remInterval" type="number" min="1" max="90" value="3" />
           </div>
+          <label>Due date (optional)</label>
+          <div class="rem-due-row">
+            <input id="remDueDate" type="date" />
+            <button id="remDueClear" class="secondary" type="button">Clear</button>
+          </div>
+          <p class="meta">Used in {due_date} in the message. Leave blank to keep the usual computed due date.</p>
           <label>Message template</label>
           <textarea id="remTemplate" style="min-height:88px">Hi {name}, this is a reminder that ₹{remaining} is pending (due {due_date}). Please pay at your earliest convenience.</textarea>
           <p class="meta">Placeholders: {name} {amount} {remaining} {due_date} {period}</p>
@@ -1782,15 +1791,40 @@ export function tenantDashboardPage() {
         return '₹' + n.toFixed(2);
       }
 
+      function remYmd(value) {
+        if (!value) return '';
+        if (typeof value === 'string') return value.slice(0, 10);
+        try {
+          const d = new Date(value);
+          if (Number.isNaN(d.getTime())) return '';
+          return d.toISOString().slice(0, 10);
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function remComputedDueDate() {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        if (document.getElementById('remType').value === 'udhaar') {
+          return y + '-' + m + '-' + String(now.getDate()).padStart(2, '0');
+        }
+        const last = new Date(y, now.getMonth() + 1, 0).getDate();
+        const day = Math.min(Math.max(1, Number(document.getElementById('remDay').value) || 1), last);
+        return y + '-' + m + '-' + String(day).padStart(2, '0');
+      }
+
       function remPreviewText() {
         const name = document.getElementById('remName').value.trim() || 'Ravi';
         const amount = document.getElementById('remAmount').value || '2000';
         let text = document.getElementById('remTemplate').value || REM_DEFAULT_TPL;
+        const customDue = remYmd(document.getElementById('remDueDate').value);
         const map = {
           name: name,
           amount: Number(amount).toFixed(2),
           remaining: Number(amount).toFixed(2),
-          due_date: '2026-12-08',
+          due_date: customDue || remComputedDueDate(),
           period: 'Dec 2026'
         };
         return text.replace(/\{\s*(name|amount|remaining|due_date|period)\s*\}/gi, function (_, key) {
@@ -1993,6 +2027,7 @@ export function tenantDashboardPage() {
         document.getElementById('remTemplate').value = account && account.template ? account.template : REM_DEFAULT_TPL;
         document.getElementById('remMax').value = account && account.max_reminders_per_cycle != null ? account.max_reminders_per_cycle : 8;
         document.getElementById('remSkipMuted').checked = account ? account.skip_if_muted !== false : true;
+        document.getElementById('remDueDate').value = account ? remYmd(account.due_date) : '';
         remSyncTypeFields();
         const hideAmt = Boolean(account && account.account_type === 'udhaar');
         document.getElementById('remAmountLabel').hidden = hideAmt;
@@ -2015,6 +2050,12 @@ export function tenantDashboardPage() {
         applyRemWaContact(btn.dataset.phone, btn.dataset.name);
       };
       document.getElementById('remAmount').oninput = remSyncTypeFields;
+      document.getElementById('remDay').oninput = remSyncTypeFields;
+      document.getElementById('remDueDate').oninput = remSyncTypeFields;
+      document.getElementById('remDueClear').onclick = () => {
+        document.getElementById('remDueDate').value = '';
+        remSyncTypeFields();
+      };
       document.getElementById('remTemplate').oninput = remSyncTypeFields;
       document.getElementById('remModalClose').onclick = () => { document.getElementById('remModal').hidden = true; };
       document.getElementById('remPayClose').onclick = () => { document.getElementById('remPayModal').hidden = true; };
@@ -2032,7 +2073,8 @@ export function tenantDashboardPage() {
           account_type: type,
           template: document.getElementById('remTemplate').value,
           max_reminders_per_cycle: Number(document.getElementById('remMax').value || 8),
-          skip_if_muted: document.getElementById('remSkipMuted').checked
+          skip_if_muted: document.getElementById('remSkipMuted').checked,
+          due_date: document.getElementById('remDueDate').value || null
         };
         if (type === 'udhaar') {
           body.amount = Number(document.getElementById('remAmount').value);

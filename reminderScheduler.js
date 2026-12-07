@@ -26,6 +26,7 @@ import {
   inQuietHours,
   localDateString,
   nextSendWindowStart,
+  resolveReminderDueDate,
 } from './reminderSchedule.js';
 
 const TICK_MS = 60_000;
@@ -125,7 +126,7 @@ async function processCycle(cycleRow) {
       name: account.name,
       amount: live.total_amount,
       remaining: live.remaining_amount,
-      dueDate: live.due_date,
+      dueDate: resolveReminderDueDate(account, live.due_date),
       period,
     });
     const jid = toUserJid(account.phone);

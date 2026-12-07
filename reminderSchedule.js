@@ -107,6 +107,32 @@ export function parseYmd(value) {
   return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]), ymd: raw };
 }
 
+/** Blank / missing → null. Invalid non-empty value throws. */
+export function parseOptionalDueDate(value) {
+  if (value === undefined || value === null) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parsed = parseYmd(raw);
+  if (!parsed) throw new Error('Due date must be a valid date or left blank.');
+  return parsed.ymd;
+}
+
+export function formatDueDateValue(value) {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    const parsed = parseYmd(value);
+    return parsed ? parsed.ymd : '';
+  }
+  const dt = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Account override when set; otherwise the cycle/computed due date. */
+export function resolveReminderDueDate(account, cycleDueDate) {
+  return formatDueDateValue(account?.due_date) || formatDueDateValue(cycleDueDate) || '';
+}
+
 function atNine(timeZone, ymd) {
   const d = parseYmd(ymd);
   if (!d) return new Date();

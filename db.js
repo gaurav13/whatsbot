@@ -25,6 +25,7 @@ import {
   currentPeriod,
   dueDateForDayOfMonth,
   localDateString,
+  parseOptionalDueDate,
 } from './reminderSchedule.js';
 
 const { Pool } = pg;
@@ -400,6 +401,7 @@ async function initDatabaseOnce() {
         CHECK (max_reminders_per_cycle BETWEEN 0 AND 60)
     );
   `);
+  await ddlQuery(pool, `ALTER TABLE reminder_accounts ADD COLUMN IF NOT EXISTS due_date DATE;`);
   await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS reminder_accounts_tenant_phone_type_uidx
     ON reminder_accounts (tenant_id, phone, account_type);
@@ -2441,6 +2443,7 @@ export async function createReminderAccount(tenantId, input = {}) {
   const skipIfMuted = input.skip_if_muted !== false && input.skipIfMuted !== false;
   const timezone = String(input.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ;
   const notes = String(input.notes || '').trim() || null;
+  const dueDate = parseOptionalDueDate(input.due_date ?? input.dueDate);
 
   const client = await pool.connect();
   try {
@@ -2450,9 +2453,9 @@ export async function createReminderAccount(tenantId, input = {}) {
       INSERT INTO reminder_accounts (
         tenant_id, name, phone, account_type, template, schedule_kind,
         day_of_month, interval_days, installment_amount, max_reminders_per_cycle,
-        skip_if_muted, timezone, notes
+        skip_if_muted, timezone, notes, due_date
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
       RETURNING *
       `,
       [
@@ -2469,6 +2472,7 @@ export async function createReminderAccount(tenantId, input = {}) {
         skipIfMuted,
         timezone,
         notes,
+        dueDate,
       ]
     );
     const account = accRes.rows[0];
@@ -2583,6 +2587,10 @@ export async function updateReminderAccount(tenantId, accountId, patch = {}) {
     ? String(patch.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ
     : current.timezone;
   const notes = patch.notes !== undefined ? String(patch.notes || '').trim() || null : current.notes;
+  const dueDate =
+    patch.due_date !== undefined || patch.dueDate !== undefined
+      ? parseOptionalDueDate(patch.due_date ?? patch.dueDate)
+      : current.due_date;
   const pool = await getPool();
   const result = await pool.query(
     `
@@ -2590,7 +2598,7 @@ export async function updateReminderAccount(tenantId, accountId, patch = {}) {
     SET name = $3, phone = $4, template = $5, schedule_kind = $6,
         day_of_month = $7, interval_days = $8, installment_amount = $9,
         max_reminders_per_cycle = $10, skip_if_muted = $11, timezone = $12,
-        notes = $13, updated_at = NOW()
+        notes = $13, due_date = $14, updated_at = NOW()
     WHERE tenant_id = $1 AND id = $2
     RETURNING *
     `,
@@ -2608,6 +2616,7 @@ export async function updateReminderAccount(tenantId, accountId, patch = {}) {
       skipIfMuted,
       timezone,
       notes,
+      dueDate,
     ]
   );
   return result.rows[0];
