@@ -47,6 +47,38 @@ function buildDatabaseUrl() {
 
 const connectionString = buildDatabaseUrl();
 let poolPromise = null;
+let initDbPromise = null;
+
+function isConcurrentDdlRace(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    (code === '23505' && /pg_type_typename_nsp_index/i.test(msg)) ||
+    code === '42710' ||
+    code === '42P07' ||
+    code === '42723' ||
+    /already exists/i.test(msg) ||
+    /duplicate key value violates unique constraint "pg_type_typename_nsp_index"/i.test(msg)
+  );
+}
+
+async function ddlQuery(pool, sql, params) {
+  let last;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      return await pool.query(sql, params);
+    } catch (err) {
+      last = err;
+      if (!isConcurrentDdlRace(err)) throw err;
+      const wait = 80 * (attempt + 1);
+      console.warn(
+        `DDL race (${err.code || 'n/a'}): ${String(err.message || err).split('\n')[0]} — retry ${attempt + 1} in ${wait}ms`
+      );
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  throw last;
+}
 
 async function createPool() {
   if (!connectionString) return null;
@@ -80,13 +112,23 @@ export async function getPool() {
 }
 
 export async function initDatabase() {
+  if (!initDbPromise) {
+    initDbPromise = initDatabaseOnce().catch((err) => {
+      initDbPromise = null;
+      throw err;
+    });
+  }
+  return initDbPromise;
+}
+
+async function initDatabaseOnce() {
   const pool = await getPool();
   if (!pool) {
     console.warn('⚠️  DATABASE_URL not set — website scrape demo DB features disabled');
     return false;
   }
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS website_knowledge (
       id BIGSERIAL PRIMARY KEY,
       url TEXT NOT NULL UNIQUE,
@@ -99,12 +141,12 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS website_knowledge_updated_at_idx
     ON website_knowledge (updated_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS token_usage (
       id BIGSERIAL PRIMARY KEY,
       jid TEXT,
@@ -119,17 +161,17 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS token_usage_phone_idx
     ON token_usage (phone, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS token_usage_jid_idx
     ON token_usage (jid, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS user_sessions (
       jid TEXT PRIMARY KEY,
       phone TEXT,
@@ -143,10 +185,10 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS is_paused BOOLEAN NOT NULL DEFAULT FALSE;`);
-  await pool.query(`ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS paused_until TIMESTAMPTZ;`);
+  await ddlQuery(pool, `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS is_paused BOOLEAN NOT NULL DEFAULT FALSE;`);
+  await ddlQuery(pool, `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS paused_until TIMESTAMPTZ;`);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS baileys_auth (
       id TEXT NOT NULL,
       value JSONB NOT NULL,
@@ -155,9 +197,9 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
+  await ddlQuery(pool, `CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS tenants (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       email TEXT NOT NULL UNIQUE,
@@ -173,44 +215,44 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`ALTER TABLE token_usage ADD COLUMN IF NOT EXISTS tenant_id UUID;`);
-  await pool.query(`ALTER TABLE token_usage ADD COLUMN IF NOT EXISTS billing_source TEXT;`);
-  await pool.query(`ALTER TABLE baileys_auth ADD COLUMN IF NOT EXISTS tenant_id UUID;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;`);
-  await pool.query(
+  await ddlQuery(pool, `ALTER TABLE token_usage ADD COLUMN IF NOT EXISTS tenant_id UUID;`);
+  await ddlQuery(pool, `ALTER TABLE token_usage ADD COLUMN IF NOT EXISTS billing_source TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE baileys_auth ADD COLUMN IF NOT EXISTS tenant_id UUID;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;`);
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS quota_reset_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`
   );
-  await pool.query(
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '30 days');`
   );
-  await pool.query(
+  await ddlQuery(pool, 
     `UPDATE tenants SET quota_reset_at = COALESCE(quota_reset_at, created_at, NOW()) WHERE quota_reset_at IS NULL;`
   );
-  await pool.query(
+  await ddlQuery(pool, 
     `UPDATE tenants SET plan_expires_at = NULL WHERE is_platform = TRUE;`
   );
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS linked_whatsapp TEXT;`);
-  await pool.query(
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS linked_whatsapp TEXT;`);
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS message_quota INTEGER NOT NULL DEFAULT 1000;`
   );
-  await pool.query(
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS messages_used INTEGER NOT NULL DEFAULT 0;`
   );
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_description TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS knowledge_text TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS knowledge_file_path TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS alert_phone TEXT;`);
-  await pool.query(
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_description TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS knowledge_text TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS knowledge_file_path TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS alert_phone TEXT;`);
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_provider TEXT NOT NULL DEFAULT 'deepseek';`
   );
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_model TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_api_key TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_provider_keys JSONB NOT NULL DEFAULT '{}'::jsonb;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS phone TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_category TEXT;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS quick_replies JSONB;`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS whatsapp_enabled BOOLEAN;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_model TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_api_key TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_provider_keys JSONB NOT NULL DEFAULT '{}'::jsonb;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS phone TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_category TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS quick_replies JSONB;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS whatsapp_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET whatsapp_enabled = TRUE
     WHERE whatsapp_enabled IS NULL
@@ -219,51 +261,51 @@ export async function initDatabase() {
         OR NULLIF(linked_whatsapp, '') IS NOT NULL
       )
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     UPDATE tenants
     SET whatsapp_enabled = FALSE
     WHERE whatsapp_enabled IS NULL
   `);
-  await pool.query(
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ALTER COLUMN whatsapp_enabled SET DEFAULT FALSE`
   );
-  await pool.query(
+  await ddlQuery(pool, 
     `ALTER TABLE tenants ALTER COLUMN whatsapp_enabled SET NOT NULL`
   );
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_enabled BOOLEAN;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET bulk_enabled = FALSE
     WHERE bulk_enabled IS NULL
   `);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN bulk_enabled SET DEFAULT FALSE`);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN bulk_enabled SET NOT NULL`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS whatsapp_fetch_enabled BOOLEAN;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bulk_enabled SET DEFAULT FALSE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bulk_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS whatsapp_fetch_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET whatsapp_fetch_enabled = FALSE
     WHERE whatsapp_fetch_enabled IS NULL
   `);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET DEFAULT FALSE`);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET NOT NULL`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bot_mute_enabled BOOLEAN;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET DEFAULT FALSE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN whatsapp_fetch_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bot_mute_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET bot_mute_enabled = TRUE
     WHERE bot_mute_enabled IS NULL
   `);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT TRUE`);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET NOT NULL`);
-  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT TRUE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET reminders_enabled = FALSE
     WHERE reminders_enabled IS NULL
   `);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN reminders_enabled SET DEFAULT FALSE`);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN reminders_enabled SET NOT NULL`);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN email DROP NOT NULL;`);
-  await pool.query(`
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN reminders_enabled SET DEFAULT FALSE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN reminders_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN email DROP NOT NULL;`);
+  await ddlQuery(pool, `
     UPDATE tenants
     SET phone = COALESCE(
       NULLIF(phone, ''),
@@ -272,7 +314,7 @@ export async function initDatabase() {
     )
     WHERE phone IS NULL OR phone = '';
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     UPDATE tenants
     SET business_category = CASE
       WHEN business_type = 'real_estate' THEN 'real_estate'
@@ -280,16 +322,16 @@ export async function initDatabase() {
     END
     WHERE business_category IS NULL OR business_category = '';
   `);
-  await pool.query(`ALTER TABLE tenants ALTER COLUMN phone SET NOT NULL;`);
-  await pool.query(
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN phone SET NOT NULL;`);
+  await ddlQuery(pool, 
     `CREATE UNIQUE INDEX IF NOT EXISTS tenants_phone_uidx ON tenants (phone);`
   );
-  await pool.query(`ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_email_key;`);
-  await pool.query(
+  await ddlQuery(pool, `ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_email_key;`);
+  await ddlQuery(pool, 
     `CREATE UNIQUE INDEX IF NOT EXISTS tenants_email_uidx ON tenants (email) WHERE email IS NOT NULL AND email <> '';`
   );
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS tenant_leads (
       id BIGSERIAL PRIMARY KEY,
       tenant_id UUID NOT NULL,
@@ -299,12 +341,12 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS tenant_leads_tenant_idx
     ON tenant_leads (tenant_id, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS tenant_muted_contacts (
       id BIGSERIAL PRIMARY KEY,
       tenant_id UUID NOT NULL,
@@ -314,12 +356,12 @@ export async function initDatabase() {
       UNIQUE (tenant_id, phone)
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS tenant_muted_contacts_tenant_idx
     ON tenant_muted_contacts (tenant_id, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS reminder_accounts (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
@@ -358,16 +400,16 @@ export async function initDatabase() {
         CHECK (max_reminders_per_cycle BETWEEN 0 AND 60)
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS reminder_accounts_tenant_phone_type_uidx
     ON reminder_accounts (tenant_id, phone, account_type);
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_accounts_tenant_idx
     ON reminder_accounts (tenant_id, is_active, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS reminder_cycles (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
@@ -398,27 +440,27 @@ export async function initDatabase() {
         )
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS reminder_cycles_recurring_period_uidx
     ON reminder_cycles (account_id, period_start)
     WHERE period_start IS NOT NULL;
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS reminder_cycles_open_udhaar_uidx
     ON reminder_cycles (account_id)
     WHERE status IN ('pending', 'partial') AND period_start IS NULL;
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_cycles_due_idx
     ON reminder_cycles (tenant_id, next_remind_at)
     WHERE status IN ('pending', 'partial') AND next_remind_at IS NOT NULL;
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_cycles_account_idx
     ON reminder_cycles (account_id, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS reminder_payments (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
@@ -435,16 +477,16 @@ export async function initDatabase() {
         CHECK (status_after IN ('pending', 'partial', 'paid', 'cancelled'))
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_payments_cycle_idx
     ON reminder_payments (cycle_id, recorded_at DESC);
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_payments_tenant_idx
     ON reminder_payments (tenant_id, recorded_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS reminder_send_logs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
@@ -461,20 +503,20 @@ export async function initDatabase() {
         CHECK (status IN ('queued', 'sent', 'failed', 'skipped'))
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS reminder_send_logs_slot_uidx
     ON reminder_send_logs (cycle_id, scheduled_slot);
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_send_logs_tenant_idx
     ON reminder_send_logs (tenant_id, queued_at DESC);
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS reminder_send_logs_cycle_idx
     ON reminder_send_logs (cycle_id, queued_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS tenant_outbound_locks (
       tenant_id UUID PRIMARY KEY,
       owner TEXT NOT NULL,
@@ -484,7 +526,7 @@ export async function initDatabase() {
     );
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS message_logs (
       id BIGSERIAL PRIMARY KEY,
       tenant_id UUID,
@@ -495,12 +537,12 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS message_logs_tenant_idx
     ON message_logs (tenant_id, created_at DESC);
   `);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS bulk_campaigns (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL,
@@ -515,11 +557,11 @@ export async function initDatabase() {
       finished_at TIMESTAMPTZ
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS bulk_campaigns_tenant_idx
     ON bulk_campaigns (tenant_id, started_at DESC);
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS bulk_campaign_recipients (
       id BIGSERIAL PRIMARY KEY,
       campaign_id UUID NOT NULL REFERENCES bulk_campaigns(id) ON DELETE CASCADE,
@@ -531,27 +573,27 @@ export async function initDatabase() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS bulk_campaign_recipients_campaign_idx
     ON bulk_campaign_recipients (campaign_id, id);
   `);
   await markInterruptedBulkCampaigns();
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS token_usage_tenant_idx
     ON token_usage (tenant_id, created_at DESC);
   `);
 
   await migrateBaileysAuthPrimaryKey(pool);
 
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS whatsapp_instance_locks (
       tenant_id UUID PRIMARY KEY,
       instance_id TEXT NOT NULL,
       heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE TABLE IF NOT EXISTS bot_host_locks (
       host TEXT PRIMARY KEY,
       instance_id TEXT NOT NULL,
@@ -561,12 +603,16 @@ export async function initDatabase() {
   `);
 
   console.log('✅ PostgreSQL ready (tenants, tenant_leads, token_usage, user_sessions, baileys_auth)');
-  await ensurePlatformTenant();
+  try {
+    await ensurePlatformTenant();
+  } catch (err) {
+    console.warn('Platform tenant init skipped:', err?.message || err);
+  }
   return true;
 }
 
 async function migrateBaileysAuthPrimaryKey(pool) {
-  await pool.query(`
+  await ddlQuery(pool, `
     DO $$
     DECLARE
       pk_name TEXT;
@@ -581,7 +627,7 @@ async function migrateBaileysAuthPrimaryKey(pool) {
       END IF;
     END $$;
   `);
-  await pool.query(`
+  await ddlQuery(pool, `
     CREATE UNIQUE INDEX IF NOT EXISTS baileys_auth_tenant_key_uidx
     ON baileys_auth (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'), id);
   `);

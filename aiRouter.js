@@ -26,6 +26,146 @@ function requireKey(provider, apiKey) {
   }
 }
 
+function maskKeyTail(apiKey) {
+  const raw = String(apiKey || '');
+  if (!raw) return 'none';
+  return `****${raw.slice(-4)}`;
+}
+
+function keyFingerprint(provider, apiKey) {
+  return `${provider}:${String(apiKey || '').slice(-8)}`;
+}
+
+/** In-process skip list so a dead 401/429 key is not hammered on every inbound message. */
+const skippedCandidates = new Map();
+
+function inspectAiError(err) {
+  const numericCode = Number(err?.code);
+  const status =
+    Number(err?.status || err?.statusCode || err?.response?.status) ||
+    (Number.isFinite(numericCode) && numericCode > 0 ? numericCode : 0);
+  const parts = [
+    err?.message,
+    err?.code,
+    err?.error?.message,
+    typeof err?.error === 'string' ? err.error : '',
+  ];
+  let blob = parts.filter(Boolean).join(' ');
+  try {
+    if (err?.error && typeof err.error === 'object') blob += ` ${JSON.stringify(err.error)}`;
+    if (err?.response?.data) blob += ` ${JSON.stringify(err.response.data)}`;
+  } catch {
+    // ignore
+  }
+  const text = redactSecrets(blob);
+  let parsed = {};
+  const jsonStart = String(err?.message || '').trim().indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      parsed = JSON.parse(String(err.message).slice(jsonStart));
+    } catch {
+      parsed = {};
+    }
+  }
+  const nested = parsed?.error || parsed;
+  const nestedStatus = Number(nested?.code || nested?.status) || 0;
+  const combined = `${status} ${nestedStatus} ${text} ${JSON.stringify(nested || {})}`.toLowerCase();
+
+  const invalidKey =
+    nestedStatus === 401 ||
+    nestedStatus === 403 ||
+    status === 401 ||
+    status === 403 ||
+    /api key.*(invalid|not found|revoked)|invalid api key|authentication fails|permission_denied|permission denied|unauthenticated|401|403/.test(
+      combined
+    );
+  const quota =
+    nestedStatus === 429 ||
+    status === 429 ||
+    /resource_exhausted|quota exceeded|rate[- ]limit|too many requests|429/.test(combined);
+  const unavailable =
+    nestedStatus === 503 ||
+    status === 503 ||
+    status === 502 ||
+    status === 504 ||
+    /unavailable|high demand|overloaded|503|502|504/.test(combined);
+  const timeout = /timeout|etimedout|econnreset|fetch failed|network/i.test(combined);
+
+  let kind = 'error';
+  if (invalidKey) kind = 'invalid_key';
+  else if (quota) kind = 'quota';
+  else if (unavailable) kind = 'unavailable';
+  else if (timeout) kind = 'timeout';
+
+  const retryHint = String(nested?.message || text).match(/retry in [^.\n]+/i)?.[0] || '';
+
+  return {
+    kind,
+    status: nestedStatus || status || null,
+    retryable: kind !== 'invalid_key',
+    skipMs:
+      kind === 'invalid_key'
+        ? 6 * 60 * 60 * 1000
+        : kind === 'quota'
+          ? 30 * 60 * 1000
+          : kind === 'unavailable'
+            ? 45 * 1000
+            : kind === 'timeout'
+              ? 20 * 1000
+              : 15 * 1000,
+    summary: redactSecrets(
+      [
+        kind,
+        nestedStatus || status || '',
+        retryHint,
+        String(nested?.status || nested?.message || err?.message || 'AI request failed')
+          .replace(/\s+/g, ' ')
+          .slice(0, 220),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    ),
+  };
+}
+
+function markCandidateSkipped(candidate, info) {
+  const fp = keyFingerprint(candidate.model.provider, candidate.apiKey);
+  const until = Date.now() + (info.skipMs || 15_000);
+  skippedCandidates.set(fp, {
+    provider: candidate.model.provider,
+    model: candidate.model.id,
+    billingSource: candidate.billingSource,
+    keyTail: maskKeyTail(candidate.apiKey),
+    kind: info.kind,
+    summary: info.summary,
+    until,
+  });
+}
+
+function skippedRecord(provider, apiKey) {
+  const rec = skippedCandidates.get(keyFingerprint(provider, apiKey));
+  if (!rec) return null;
+  if (rec.until && Date.now() > rec.until) {
+    skippedCandidates.delete(keyFingerprint(provider, apiKey));
+    return null;
+  }
+  return rec;
+}
+
+export function listAiSkipWarnings() {
+  const now = Date.now();
+  return [...skippedCandidates.values()]
+    .filter((rec) => !rec.until || rec.until > now)
+    .map((rec) => ({
+      provider: rec.provider,
+      model: rec.model,
+      billing_source: rec.billingSource,
+      key_tail: rec.keyTail,
+      reason: rec.kind,
+      detail: rec.summary,
+    }));
+}
+
 async function callOpenAiCompatible({
   apiKey,
   baseUrl,
@@ -37,6 +177,8 @@ async function callOpenAiCompatible({
   const client = new OpenAI({
     apiKey,
     baseURL: baseUrl || undefined,
+    timeout: 40_000,
+    maxRetries: 0,
   });
 
   const completion = await client.chat.completions.create({
@@ -48,8 +190,15 @@ async function callOpenAiCompatible({
     temperature: 0.4,
   });
 
+  const text = (completion.choices?.[0]?.message?.content || '').trim();
+  if (!text) {
+    const empty = new Error(`${model.provider}/${model.id} returned an empty response`);
+    empty.code = 'empty_response';
+    throw empty;
+  }
+
   return {
-    text: (completion.choices?.[0]?.message?.content || '').trim(),
+    text,
     usage: extractOpenAiUsage(completion),
     modelId: model.id,
   };
@@ -57,7 +206,7 @@ async function callOpenAiCompatible({
 
 async function callAnthropic({ apiKey, model, systemInstruction, userQuery }) {
   requireKey('anthropic', apiKey);
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: 40_000, maxRetries: 0 });
   const response = await client.messages.create({
     model: model.id,
     max_tokens: 1024,
@@ -115,13 +264,11 @@ async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
       }
     } catch (err) {
       lastError = err;
-      const msg = redactSecrets(err?.message || err);
-      const hardFail =
-        msg.includes('API key') ||
-        msg.includes('PERMISSION') ||
-        msg.includes('401') ||
-        msg.includes('403');
-      if (hardFail) break;
+      const info = inspectAiError(err);
+      console.warn(
+        `⚠️ Gemini model ${modelId} failed (${info.summary}) key=${maskKeyTail(apiKey)}`
+      );
+      if (info.kind === 'invalid_key') break;
     }
   }
 
@@ -232,7 +379,9 @@ export function listAiCandidates(tenantRow, { ignoreQuota = false } = {}) {
   function add(model, apiKey, billingSource) {
     const key = String(apiKey || '').trim();
     if (!model?.id || !key) return;
-    const sig = `${model.provider}:${model.id}:${billingSource}:${key.slice(-8)}`;
+    const dead = skippedRecord(model.provider, key);
+    if (dead) return;
+    const sig = `${model.provider}:${key.slice(-8)}`;
     if (seen.has(sig)) return;
     seen.add(sig);
     const providerCfg = cfg.providers[model.provider] || {};
@@ -280,6 +429,7 @@ export function describeTenantAi(tenantRow) {
       model: c.model.id,
       billing_source: c.billingSource,
     })),
+    skipped: listAiSkipWarnings(),
   };
 }
 
@@ -359,13 +509,11 @@ async function dispatchModel({ model, apiKey, providerConfig, systemInstruction,
  * Designed so future multi-user sessions can pass per-tenant config later.
  */
 export async function generateAiReply(userQuery, systemInstruction, options = {}) {
-  const chain = options.tenant
-    ? listAiCandidates(options.tenant, { ignoreQuota: false })
-    : null;
-  const active = chain?.[0] || options.activeInfo || getActiveModelInfo();
   options.tenantId = options.tenantId || options.tenant?.id || null;
+  const chain = listAiCandidates(options.tenant || null, { ignoreQuota: false });
+  const active = chain[0] || options.activeInfo || getActiveModelInfo();
 
-  const candidates = chain?.length
+  const candidates = chain.length
     ? chain
     : active?.model && (active.apiKey || active.providerConfig?.apiKey)
       ? [
@@ -375,25 +523,32 @@ export async function generateAiReply(userQuery, systemInstruction, options = {}
             providerConfig: active.providerConfig || {},
             billingSource: active.billingSource || 'platform',
           },
-        ]
+        ].filter((c) => c.apiKey && !skippedRecord(c.model.provider, c.apiKey))
       : [];
 
   if (!candidates.length) {
-    if (options.tenant && isQuotaBlocked(options.tenant)) {
+    const skips = listAiSkipWarnings();
+    if (options.tenant && isQuotaBlocked(options.tenant) && !skips.length) {
       throw new QuotaExceededError(
         Number(options.tenant.token_quota) || 50000,
         Number(options.tenant.tokens_used) || 0
       );
     }
-    throw new Error('No active AI model configured');
+    const skipNote = skips.length
+      ? ` Skipped: ${skips.map((s) => `${s.provider} ${s.key_tail} (${s.reason})`).join('; ')}.`
+      : '';
+    throw new Error(
+      `No healthy AI key is available right now.${skipNote} Replace or clear the failed key in Setup / AI.`
+    );
   }
 
   let lastError;
   for (let i = 0; i < candidates.length; i += 1) {
-    const { model, apiKey, providerConfig, billingSource } = candidates[i];
+    const candidate = candidates[i];
+    const { model, apiKey, providerConfig, billingSource } = candidate;
     options.billingSource = billingSource || null;
     console.log(
-      `🧠 AI route provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} key=${apiKey ? 'set' : 'missing'}${i ? ` fallback=${i}` : ''}`
+      `🧠 AI route provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} key=${maskKeyTail(apiKey)}${i ? ` fallback=${i}` : ''}`
     );
     try {
       const result = await dispatchModel({
@@ -403,23 +558,37 @@ export async function generateAiReply(userQuery, systemInstruction, options = {}
         systemInstruction,
         userQuery,
       });
+      const text = String(result?.text || '').trim();
+      if (!text) {
+        throw Object.assign(new Error(`${model.provider}/${model.id} returned an empty response`), {
+          code: 'empty_response',
+        });
+      }
       await persistUsage(result, model, options);
-      return (
-        result.text ||
-        'Sorry, I could not generate a response right now. Please try again in a moment.'
-      );
+      return text;
     } catch (err) {
       lastError = err;
+      const info = inspectAiError(err);
+      markCandidateSkipped(candidate, info);
       const next = candidates[i + 1];
-      if (!next) break;
       console.warn(
-        `⚠️ ${model.provider}/${model.id} failed (${redactSecrets(err?.message || err)}), falling back to ${next.model.provider}/${next.model.id}`
+        `⚠️ Skip ${model.provider}/${model.id} ${billingSource || ''} key=${maskKeyTail(apiKey)}: ${info.summary}` +
+          (next ? ` → trying ${next.model.provider}/${next.model.id} key=${maskKeyTail(next.apiKey)}` : ' (no further keys)')
       );
+      if (!next) break;
     }
   }
 
   if (lastError instanceof QuotaExceededError) throw lastError;
-  throw new Error(redactSecrets(lastError?.message || lastError || 'AI request failed'));
+  const skips = listAiSkipWarnings();
+  const skipNote = skips.length
+    ? ` Failed keys: ${skips.map((s) => `${s.provider} ${s.key_tail} ${s.reason}`).join('; ')}.`
+    : '';
+  throw new Error(
+    redactSecrets(
+      `${lastError?.message || lastError || 'AI request failed'}.${skipNote} Replace or clear the failed key in Setup / AI.`
+    )
+  );
 }
 
 export function listSupportedModels() {

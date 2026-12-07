@@ -638,6 +638,13 @@ export function tenantDashboardPage() {
         el.className = 'banner ok ai-active';
         el.textContent = 'Currently using ' + (effective.model_label || effective.model || effective.provider) +
           ' (' + who + '). ' + pref + (effective.preferred_provider || '') + '.' + extra;
+        const skips = effective.skipped || [];
+        if (skips.length) {
+          el.className = 'banner warn ai-active';
+          el.textContent += ' Skipping: ' + skips.map((s) =>
+            (s.provider || '') + ' ' + (s.key_tail || '') + ' (' + (s.reason || 'failed') + ')'
+          ).join('; ') + '. Replace or clear that key below.';
+        }
       }
 
       function fillProviderKeySlots(t) {

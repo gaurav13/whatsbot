@@ -7,6 +7,7 @@ export {
   resolveTenantAi,
   listAiCandidates,
   describeTenantAi,
+  listAiSkipWarnings,
   listSupportedModels,
   peekActiveAi,
 } from './aiRouter.js';

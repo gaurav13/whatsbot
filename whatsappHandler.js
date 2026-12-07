@@ -501,17 +501,27 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
         await sendWithTyping(sock, senderJid, reply);
         await recordHandledTurn(liveTenant, senderJid);
       } catch (err) {
-        console.error('Failed to handle message:', redactSecrets(err?.message || err));
+        const detail = redactSecrets(err?.message || err).split('\n')[0];
+        const evoFail = /Evolution .+ failed/i.test(detail);
+        console.warn(
+          evoFail
+            ? `WhatsApp send failed (Evolution): ${detail}`
+            : `Message handler stopped (AI/send): ${detail}`
+        );
+        if (evoFail) return;
         const friendly =
           err instanceof MessageQuotaExceededError || err instanceof QuotaExceededError
             ? err.message
-            : String(err?.message || '').includes('API key')
-              ? 'AI is not configured yet. Add a Gemini API key in your dashboard.'
+            : /invalid_key|invalid api key|authentication fails/i.test(detail)
+              ? 'AI keys need an update. Open Setup / AI, clear the invalid key, and save a working Groq, Gemini, or DeepSeek key.'
               : 'Sorry, I am having trouble responding right now. Please try again in a moment.';
         try {
           await sendWithTyping(sock, senderJid, friendly);
-        } catch {
-          // ignore
+        } catch (sendErr) {
+          console.warn(
+            'Could not send fallback WhatsApp reply:',
+            redactSecrets(sendErr?.message || sendErr).split('\n')[0]
+          );
         }
       }
     });

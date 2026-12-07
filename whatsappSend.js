@@ -136,7 +136,7 @@ export function redactSecrets(input) {
   let text = '';
   if (input == null) return '';
   if (typeof input === 'string') text = input;
-  else if (input instanceof Error) text = input.stack || input.message || String(input);
+  else if (input instanceof Error) text = input.message || String(input);
   else {
     try {
       text = JSON.stringify(input);

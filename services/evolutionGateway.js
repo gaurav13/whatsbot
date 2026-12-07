@@ -98,18 +98,23 @@ function client() {
   });
 }
 
+function evolutionErrorDetail(err) {
+  const status = err.response?.status;
+  const body = err.response?.data;
+  const detail =
+    (Array.isArray(body?.response?.message) && body.response.message.join('; ')) ||
+    body?.message ||
+    body?.error ||
+    err.message;
+  return { status, body, detail: String(detail || 'request failed').slice(0, 400) };
+}
+
 async function request(method, url, data, params) {
   try {
     const res = await client().request({ method, url, data, params });
     return res.data;
   } catch (err) {
-    const status = err.response?.status;
-    const body = err.response?.data;
-    const detail =
-      (Array.isArray(body?.response?.message) && body.response.message.join('; ')) ||
-      body?.message ||
-      body?.error ||
-      err.message;
+    const { status, body, detail } = evolutionErrorDetail(err);
     const wrapped = new Error(
       `Evolution ${method.toUpperCase()} ${url} failed (${status || 'n/a'}): ${detail}`
     );
@@ -117,6 +122,31 @@ async function request(method, url, data, params) {
     wrapped.body = body;
     throw wrapped;
   }
+}
+
+function isRetryableEvolution(err) {
+  const status = Number(err?.status) || 0;
+  return !status || status >= 500 || status === 429;
+}
+
+async function requestWithRetry(method, url, data, params, retries = 2) {
+  let last;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await request(method, url, data, params);
+    } catch (err) {
+      last = err;
+      const retry = isRetryableEvolution(err) && attempt < retries;
+      console.warn(
+        `Evolution ${method.toUpperCase()} ${url}: ${err.status || 'n/a'} ${String(err.message || '').slice(0, 240)}${
+          retry ? ` — retry ${attempt + 1}` : ''
+        }`
+      );
+      if (!retry) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  throw last;
 }
 
 export function jidToNumber(jid) {
@@ -217,10 +247,14 @@ export async function deleteInstance(instanceName) {
 }
 
 export async function sendText(instanceName, number, text) {
-  return request('post', `/message/sendText/${encodeURIComponent(instanceName)}`, {
-    number: String(number).replace(/\D/g, ''),
-    text: String(text || ''),
-  });
+  return requestWithRetry(
+    'post',
+    `/message/sendText/${encodeURIComponent(instanceName)}`,
+    {
+      number: String(number).replace(/\D/g, ''),
+      text: String(text || ''),
+    }
+  );
 }
 
 export async function sendPresence(instanceName, number, presence = 'composing', delayMs = 1200) {
