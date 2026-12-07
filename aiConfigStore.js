@@ -71,10 +71,26 @@ export const MODEL_CATALOG = [
 
 export const TENANT_AI_PROVIDERS = [
   { id: 'master', label: 'Platform default (admin model)' },
-  { id: 'deepseek', label: 'DeepSeek' },
-  { id: 'groq', label: 'Groq (Llama 3)' },
-  { id: 'gemini', label: 'Google Gemini' },
-  { id: 'anthropic', label: 'Anthropic Claude' },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  {
+    id: 'groq',
+    label: 'Groq (Llama 3)',
+    keyUrl: 'https://console.groq.com/keys',
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+  },
 ];
 
 export const TENANT_KEY_PROVIDERS = TENANT_AI_PROVIDERS.filter((p) => p.id !== 'master');

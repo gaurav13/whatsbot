@@ -114,6 +114,10 @@ const shell = (title, body) => `<!doctype html>
     #panel-setup { min-width:0; max-width:100%; overflow-x:hidden; }
     .ai-key-grid { display:grid; gap:10px; min-width:0; max-width:100%; margin:10px 0 4px; }
     .ai-key-row { min-width:0; max-width:100%; }
+    .ai-key-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; max-width:100%; margin:0 0 8px; }
+    .ai-key-head h3 { margin:0; min-width:0; flex:1 1 auto; overflow-wrap:anywhere; word-break:break-word; }
+    .ai-key-help { flex:0 0 auto; width:22px; height:22px; display:inline-grid; place-items:center; border-radius:999px; border:1px solid var(--line); color:#9fd4ff; text-decoration:none; font-size:.78rem; font-weight:800; line-height:1; background:#182433; }
+    .ai-key-help:hover, .ai-key-help:focus { border-color:#9fd4ff; color:#dbeafe; outline:none; }
     .ai-key-row .row { margin-top:8px; }
     .ai-key-row input { min-width:0; max-width:100%; }
     .ai-active { min-width:0; overflow-wrap:anywhere; word-break:break-word; }
@@ -229,16 +233,19 @@ export function tenantDashboardPage() {
         <h3 style="margin:16px 0 6px;font-size:.95rem;color:#9fd4ff">Provider keys (optional BYOK)</h3>
         <p class="meta">Save a key per provider. Clearing one slot does not remove the others. Leave a field as dots to keep the saved key.</p>
         <div class="ai-key-grid" id="aiKeyGrid">
-          ${TENANT_KEY_PROVIDERS.map(
-            (p) => `<div class="opt-card ai-key-row" data-provider="${escapeHtml(p.id)}">
-            <h3>${escapeHtml(p.label)}</h3>
+          ${TENANT_KEY_PROVIDERS.map((p) => {
+            const help = p.keyUrl
+              ? `<a class="ai-key-help" href="${escapeHtml(p.keyUrl)}" target="_blank" rel="noopener noreferrer" title="Get API key" aria-label="Get ${escapeHtml(p.label)} API key">?</a>`
+              : '';
+            return `<div class="opt-card ai-key-row" data-provider="${escapeHtml(p.id)}">
+            <div class="ai-key-head"><h3>${escapeHtml(p.label)}</h3>${help}</div>
             <p class="meta" id="keyStatus-${escapeHtml(p.id)}">No tenant key</p>
             <input id="keyInput-${escapeHtml(p.id)}" type="password" autocomplete="off" placeholder="Paste ${escapeHtml(p.label)} API key" />
             <div class="row">
               <button type="button" class="secondary ai-key-clear" data-provider="${escapeHtml(p.id)}">Clear this key</button>
             </div>
-          </div>`
-          ).join('')}
+          </div>`;
+          }).join('')}
         </div>
         <p class="meta" id="keyMeta"></p>
         <p class="meta" id="quotaMeta"></p>
