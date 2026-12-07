@@ -1,4 +1,4 @@
-import { TENANT_AI_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
+import { TENANT_AI_PROVIDERS, TENANT_KEY_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
 import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
 import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
@@ -111,6 +111,12 @@ const shell = (title, body) => `<!doctype html>
     #remTableWrap { min-width:0; max-width:100%; }
     #remTable td, #remTable th { overflow-wrap:anywhere; word-break:break-word; }
     #remPreview { white-space:pre-wrap; min-height:0; }
+    #panel-setup { min-width:0; max-width:100%; overflow-x:hidden; }
+    .ai-key-grid { display:grid; gap:10px; min-width:0; max-width:100%; margin:10px 0 4px; }
+    .ai-key-row { min-width:0; max-width:100%; }
+    .ai-key-row .row { margin-top:8px; }
+    .ai-key-row input { min-width:0; max-width:100%; }
+    .ai-active { min-width:0; overflow-wrap:anywhere; word-break:break-word; }
     #remWaPickWrap { min-width:0; max-width:100%; margin:8px 0 4px; }
     #remWaList { max-height:140px; overflow-x:hidden; overflow-y:auto; min-width:0; max-width:100%; }
     .rem-wa-item { width:100%; text-align:left; background:#182433; padding:8px 10px; font-size:.85rem; font-weight:500; margin:0 0 6px; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
@@ -209,21 +215,31 @@ export function tenantDashboardPage() {
             (c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)}</option>`
           ).join('')}
         </select>
-        <label>AI provider</label>
+        <div class="banner ok ai-active" id="aiActiveBanner">Checking which AI is active…</div>
+        <label>Default provider</label>
         <select id="aiProvider">
           ${TENANT_AI_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.label)}</option>`).join('')}
         </select>
+        <p class="meta">WhatsApp replies use this provider first. If that key fails or hits a limit, other saved keys are tried automatically.</p>
         <label>AI model</label>
         <select id="aiModel">
           <option value="">Provider default</option>
-          ${MODEL_CATALOG.filter((m) =>
-            ['deepseek', 'groq', 'gemini', 'anthropic'].includes(m.provider)
-          )
-            .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
-            .join('')}
         </select>
-        <label>Custom API key (BYOK — optional)</label>
-        <input id="customApiKey" type="password" autocomplete="off" placeholder="Paste a provider API key, or leave as-is to keep the saved key" />
+        <p class="meta" id="aiModelHint"></p>
+        <h3 style="margin:16px 0 6px;font-size:.95rem;color:#9fd4ff">Provider keys (optional BYOK)</h3>
+        <p class="meta">Save a key per provider. Clearing one slot does not remove the others. Leave a field as dots to keep the saved key.</p>
+        <div class="ai-key-grid" id="aiKeyGrid">
+          ${TENANT_KEY_PROVIDERS.map(
+            (p) => `<div class="opt-card ai-key-row" data-provider="${escapeHtml(p.id)}">
+            <h3>${escapeHtml(p.label)}</h3>
+            <p class="meta" id="keyStatus-${escapeHtml(p.id)}">No tenant key</p>
+            <input id="keyInput-${escapeHtml(p.id)}" type="password" autocomplete="off" placeholder="Paste ${escapeHtml(p.label)} API key" />
+            <div class="row">
+              <button type="button" class="secondary ai-key-clear" data-provider="${escapeHtml(p.id)}">Clear this key</button>
+            </div>
+          </div>`
+          ).join('')}
+        </div>
         <p class="meta" id="keyMeta"></p>
         <p class="meta" id="quotaMeta"></p>
         <label>Owner alert WhatsApp number</label>
@@ -582,6 +598,69 @@ export function tenantDashboardPage() {
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;');
       }
+      const AI_MODELS = ${JSON.stringify(MODEL_CATALOG)};
+      const AI_KEY_PROVIDERS = ${JSON.stringify(TENANT_KEY_PROVIDERS.map((p) => p.id))};
+
+      function fillAiModels(provider, selected) {
+        const sel = document.getElementById('aiModel');
+        if (!sel) return;
+        const list = provider === 'master'
+          ? AI_MODELS
+          : AI_MODELS.filter((m) => m.provider === provider);
+        const current = selected || sel.value || '';
+        sel.innerHTML = '<option value="">Provider default</option>' + list.map((m) =>
+          '<option value="' + htmlEsc(m.id) + '"' + (m.id === current ? ' selected' : '') + '>' + htmlEsc(m.label) + '</option>'
+        ).join('');
+        if (current && ![...sel.options].some((o) => o.value === current)) {
+          sel.value = '';
+        }
+        const hint = document.getElementById('aiModelHint');
+        if (hint) {
+          hint.textContent = provider === 'master'
+            ? 'Model list is the full admin catalog. Leave “Provider default” to use the admin active model.'
+            : 'Only models for this provider are listed. Leave “Provider default” for the usual model.';
+        }
+      }
+
+      function fillAiActiveBanner(effective, tenant) {
+        const el = document.getElementById('aiActiveBanner');
+        if (!el) return;
+        if (!effective || !effective.provider) {
+          el.className = 'banner warn ai-active';
+          el.textContent = 'No AI key is ready. Add a provider key below or ask admin to set a platform key.';
+          return;
+        }
+        const who = effective.using_byok ? 'your key' : 'platform key';
+        const extra = effective.fallback_count
+          ? ' If it fails, ' + effective.fallback_count + ' other key' + (effective.fallback_count === 1 ? '' : 's') + ' can be tried automatically.'
+          : '';
+        const pref = tenant && tenant.ai_provider === 'master' ? 'Platform default · ' : 'Default provider · ';
+        el.className = 'banner ok ai-active';
+        el.textContent = 'Currently using ' + (effective.model_label || effective.model || effective.provider) +
+          ' (' + who + '). ' + pref + (effective.preferred_provider || '') + '.' + extra;
+      }
+
+      function fillProviderKeySlots(t) {
+        const slots = t.provider_keys || {};
+        AI_KEY_PROVIDERS.forEach((id) => {
+          const input = document.getElementById('keyInput-' + id);
+          const status = document.getElementById('keyStatus-' + id);
+          if (!input || !status) return;
+          const slot = slots[id] || {};
+          input.dataset.clear = '0';
+          if (slot.hasKey) {
+            input.value = '••••••••••••';
+            input.dataset.unchanged = '1';
+            status.textContent = 'Key on file: ' + (slot.masked || '••••') + ' — leave dots to keep it.';
+            status.className = 'meta ok';
+          } else {
+            input.value = '';
+            input.dataset.unchanged = '0';
+            status.textContent = 'No tenant key — platform key is used if this provider is selected.';
+            status.className = 'meta';
+          }
+        });
+      }
       async function loadMe() {
         const res = await fetch('/api/tenant/me');
         if (res.status === 401) return location.href = '/login';
@@ -609,25 +688,13 @@ export function tenantDashboardPage() {
         document.getElementById('email').value = t.email || '';
         document.getElementById('businessCategory').value = t.business_category || 'general';
         document.getElementById('aiProvider').value = t.ai_provider || 'deepseek';
-        document.getElementById('aiModel').value = t.ai_model || '';
-        const keyInput = document.getElementById('customApiKey');
-        const keyMeta = document.getElementById('keyMeta');
-        if (t.has_custom_api_key) {
-          keyInput.value = '••••••••••••';
-          keyInput.dataset.unchanged = '1';
-          keyInput.placeholder = 'Key on file — paste a new key only if you want to replace it';
-          keyMeta.textContent =
-            'BYOK key on file: ' + (t.custom_api_key_masked || '••••') +
-            ' · provider ' + (t.ai_provider || 'deepseek') +
-            '. The dots mean a key is already active; leave them to keep it.';
-          keyMeta.className = 'meta ok';
-        } else {
-          keyInput.value = '';
-          keyInput.dataset.unchanged = '0';
-          keyInput.placeholder = 'Paste your provider API key (optional BYOK)';
-          keyMeta.textContent = 'No tenant key on file — using the platform master key for this provider.';
-          keyMeta.className = 'meta';
-        }
+        fillAiModels(t.ai_provider || 'deepseek', t.ai_model || '');
+        fillProviderKeySlots(t);
+        fillAiActiveBanner(data.effective_ai, t);
+        document.getElementById('keyMeta').textContent =
+          t.ai_provider === 'master'
+            ? 'Default is the admin platform model until a reply needs a fallback key.'
+            : 'Default provider is ' + (t.ai_provider || 'deepseek') + '. Other saved keys are fallbacks only.';
         const quotaLine =
           'Messages used: ' + (t.messages_used || 0) + ' / ' + (t.message_quota || 0) +
           ' · Platform tokens: ' + t.tokens_used + ' / ' + t.token_quota +
@@ -821,8 +888,11 @@ export function tenantDashboardPage() {
         if (res.ok) loadWelcomePreview();
       };
 
-      document.getElementById('customApiKey').addEventListener('input', (e) => {
-        e.target.dataset.unchanged = '0';
+      document.querySelectorAll('#aiKeyGrid input[type=password]').forEach((input) => {
+        input.addEventListener('input', () => {
+          input.dataset.unchanged = '0';
+          input.dataset.clear = '0';
+        });
       });
 
       async function pollQr() {
@@ -854,6 +924,24 @@ export function tenantDashboardPage() {
         else box.textContent = 'Requesting a fresh QR…';
       }
 
+      document.getElementById('aiProvider').onchange = () => {
+        fillAiModels(document.getElementById('aiProvider').value, '');
+      };
+      document.querySelectorAll('.ai-key-clear').forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.provider;
+          const input = document.getElementById('keyInput-' + id);
+          const status = document.getElementById('keyStatus-' + id);
+          if (!input) return;
+          input.value = '';
+          input.dataset.clear = '1';
+          input.dataset.unchanged = '0';
+          if (status) {
+            status.textContent = 'Will clear this key on Save.';
+            status.className = 'meta';
+          }
+        };
+      });
       document.getElementById('saveBtn').onclick = async () => {
         const body = {
           business_name: document.getElementById('businessName').value,
@@ -862,12 +950,18 @@ export function tenantDashboardPage() {
           business_category: document.getElementById('businessCategory').value,
           alert_phone: document.getElementById('alertPhone').value,
           ai_provider: document.getElementById('aiProvider').value,
-          ai_model: document.getElementById('aiModel').value
+          ai_model: document.getElementById('aiModel').value,
+          provider_keys: {},
+          clear_provider_keys: []
         };
-        const keyInput = document.getElementById('customApiKey');
-        const customKey = keyInput.value.trim();
-        const masked = keyInput.dataset.unchanged === '1' || /^[•\u2022*·]+$/.test(customKey);
-        if (customKey && !masked) body.custom_api_key = customKey;
+        AI_KEY_PROVIDERS.forEach((id) => {
+          const input = document.getElementById('keyInput-' + id);
+          if (!input) return;
+          const val = input.value.trim();
+          const masked = input.dataset.unchanged === '1' || /^[•\u2022*·]+$/.test(val);
+          if (input.dataset.clear === '1') body.clear_provider_keys.push(id);
+          else if (val && !masked) body.provider_keys[id] = val;
+        });
         const res = await fetch('/api/tenant/settings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         });

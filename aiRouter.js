@@ -7,6 +7,7 @@ import {
   loadAiConfig,
   normalizeAiProvider,
   DEFAULT_MODEL_BY_PROVIDER,
+  AI_FALLBACK_ORDER,
 } from './aiConfigStore.js';
 import { redactSecrets } from './whatsappSend.js';
 import {
@@ -183,10 +184,103 @@ async function persistUsage(result, model, options = {}) {
 }
 
 function byokKeyForProvider(secrets, provider) {
-  if (secrets?.customApiKey) return secrets.customApiKey;
+  if (secrets?.providerKeys?.[provider]) return secrets.providerKeys[provider];
   if (provider === 'gemini') return secrets?.geminiApiKey || null;
   if (provider === 'groq') return secrets?.groqApiKey || null;
   return null;
+}
+
+function platformKeyForProvider(cfg, provider) {
+  return String(cfg?.providers?.[provider]?.apiKey || '').trim();
+}
+
+function defaultModelForProvider(provider, preferredModel) {
+  if (preferredModel?.provider === provider) return preferredModel;
+  return (
+    MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER[provider]) ||
+    MODEL_CATALOG.find((m) => m.provider === provider) ||
+    null
+  );
+}
+
+function isQuotaBlocked(tenantRow) {
+  if (!tenantRow) return false;
+  const used = Number(tenantRow.tokens_used) || 0;
+  const quota = Number(tenantRow.token_quota) || 50000;
+  return used >= quota;
+}
+
+/**
+ * Ordered candidates: preferred BYOK → preferred platform → other BYOK → other platform.
+ * Platform-master keys are skipped when the tenant's token quota is exhausted (unless ignoreQuota).
+ */
+export function listAiCandidates(tenantRow, { ignoreQuota = false } = {}) {
+  const master = getActiveModelInfo();
+  const cfg = loadAiConfig();
+  const secrets = getTenantSecrets(tenantRow);
+  const quotaBlocked = !ignoreQuota && isQuotaBlocked(tenantRow);
+  const preferredModel = modelForTenant(tenantRow, master);
+  const preferred = preferredModel?.provider;
+  const order = [
+    preferred,
+    ...AI_FALLBACK_ORDER.filter((p) => p && p !== preferred),
+  ].filter(Boolean);
+
+  const out = [];
+  const seen = new Set();
+
+  function add(model, apiKey, billingSource) {
+    const key = String(apiKey || '').trim();
+    if (!model?.id || !key) return;
+    const sig = `${model.provider}:${model.id}:${billingSource}:${key.slice(-8)}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    const providerCfg = cfg.providers[model.provider] || {};
+    out.push({
+      model,
+      apiKey: key,
+      providerConfig: { ...providerCfg, apiKey: key },
+      billingSource,
+    });
+  }
+
+  for (const provider of order) {
+    const model = defaultModelForProvider(provider, preferredModel);
+    add(model, byokKeyForProvider(secrets, provider), 'byok');
+    if (!quotaBlocked) {
+      add(model, platformKeyForProvider(cfg, provider), 'platform');
+    }
+  }
+
+  if (!quotaBlocked && master.apiKey && master.model) {
+    add(master.model, master.apiKey, 'platform');
+  }
+
+  return out;
+}
+
+export function describeTenantAi(tenantRow) {
+  const preferredProvider = normalizeAiProvider(tenantRow?.ai_provider);
+  const chain = listAiCandidates(tenantRow, { ignoreQuota: true });
+  const usable = listAiCandidates(tenantRow, { ignoreQuota: false });
+  const primary = usable[0] || chain[0] || null;
+  const master = getActiveModelInfo();
+  return {
+    preferred_provider: preferredProvider,
+    preferred_model: String(tenantRow?.ai_model || '').trim() || null,
+    provider: primary?.model?.provider || master.model?.provider || null,
+    model: primary?.model?.id || master.model?.id || null,
+    model_label: primary?.model?.label || master.model?.label || null,
+    billing_source: primary?.billingSource || null,
+    using_byok: primary?.billingSource === 'byok',
+    quota_blocked: isQuotaBlocked(tenantRow) && primary?.billingSource === 'platform',
+    fallback_count: Math.max(0, usable.length - 1),
+    fallbacks: usable.slice(1, 4).map((c) => ({
+      provider: c.model.provider,
+      model: c.model.id,
+      billing_source: c.billingSource,
+    })),
+  };
 }
 
 function modelForTenant(tenantRow, master) {
@@ -209,45 +303,17 @@ function modelForTenant(tenantRow, master) {
 }
 
 /**
- * Tenant ai_provider + custom_api_key (BYOK), else master env key for that provider.
- * Falls back to the admin-selected platform model when the chosen provider has no key.
+ * Preferred tenant provider + per-provider BYOK, else platform key for that provider.
  */
 export function resolveTenantAi(tenantRow) {
-  const master = getActiveModelInfo();
-  const cfg = loadAiConfig();
-  const secrets = getTenantSecrets(tenantRow);
-  const model = modelForTenant(tenantRow, master);
-  const providerCfg = cfg.providers[model?.provider] || {};
-  const byok = byokKeyForProvider(secrets, model?.provider);
-
-  if (byok) {
-    return {
-      model,
-      apiKey: byok,
-      providerConfig: { ...providerCfg, apiKey: byok },
-      billingSource: 'byok',
-    };
-  }
-
-  const used = Number(tenantRow?.tokens_used) || 0;
-  const quota = Number(tenantRow?.token_quota) || 50000;
-  if (tenantRow && used >= quota) {
+  const candidates = listAiCandidates(tenantRow, { ignoreQuota: false });
+  if (candidates[0]) return candidates[0];
+  if (isQuotaBlocked(tenantRow)) {
+    const quota = Number(tenantRow.token_quota) || 50000;
+    const used = Number(tenantRow.tokens_used) || 0;
     throw new QuotaExceededError(quota, used);
   }
-
-  if (providerCfg.apiKey) {
-    return {
-      model,
-      apiKey: providerCfg.apiKey,
-      providerConfig,
-      billingSource: 'platform',
-    };
-  }
-
-  if (master.apiKey && master.model) {
-    return { ...master, billingSource: 'platform' };
-  }
-
+  const model = modelForTenant(tenantRow, getActiveModelInfo());
   throw new Error(
     `No API key for "${model?.provider || 'ai'}". Add a tenant key on /dashboard or a master key in /admin/ai.`
   );
@@ -293,65 +359,67 @@ async function dispatchModel({ model, apiKey, providerConfig, systemInstruction,
  * Designed so future multi-user sessions can pass per-tenant config later.
  */
 export async function generateAiReply(userQuery, systemInstruction, options = {}) {
-  const active = options.tenant
-    ? resolveTenantAi(options.tenant)
-    : options.activeInfo || getActiveModelInfo();
-  const { model, apiKey, providerConfig } = active;
-  options.billingSource = active.billingSource || options.billingSource || null;
+  const chain = options.tenant
+    ? listAiCandidates(options.tenant, { ignoreQuota: false })
+    : null;
+  const active = chain?.[0] || options.activeInfo || getActiveModelInfo();
   options.tenantId = options.tenantId || options.tenant?.id || null;
 
-  if (!model) {
+  const candidates = chain?.length
+    ? chain
+    : active?.model && (active.apiKey || active.providerConfig?.apiKey)
+      ? [
+          {
+            model: active.model,
+            apiKey: active.apiKey || active.providerConfig?.apiKey,
+            providerConfig: active.providerConfig || {},
+            billingSource: active.billingSource || 'platform',
+          },
+        ]
+      : [];
+
+  if (!candidates.length) {
+    if (options.tenant && isQuotaBlocked(options.tenant)) {
+      throw new QuotaExceededError(
+        Number(options.tenant.token_quota) || 50000,
+        Number(options.tenant.tokens_used) || 0
+      );
+    }
     throw new Error('No active AI model configured');
   }
 
-  console.log(
-    `🧠 AI route provider=${model.provider} model=${model.id} billing=${options.billingSource || 'n/a'} key=${apiKey ? 'set' : 'missing'}`
-  );
-
-  let result = { text: '', usage: null, modelId: model.id };
-
-  try {
-    result = await dispatchModel({
-      model,
-      apiKey,
-      providerConfig,
-      systemInstruction,
-      userQuery,
-    });
-  } catch (err) {
-    if (err instanceof QuotaExceededError) throw err;
-    const master = getActiveModelInfo();
-    const canFallback =
-      active.billingSource !== 'byok' &&
-      master.apiKey &&
-      master.model &&
-      master.model.id !== model.id;
-    if (!canFallback) {
-      throw new Error(redactSecrets(err?.message || err));
+  let lastError;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const { model, apiKey, providerConfig, billingSource } = candidates[i];
+    options.billingSource = billingSource || null;
+    console.log(
+      `🧠 AI route provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} key=${apiKey ? 'set' : 'missing'}${i ? ` fallback=${i}` : ''}`
+    );
+    try {
+      const result = await dispatchModel({
+        model,
+        apiKey,
+        providerConfig,
+        systemInstruction,
+        userQuery,
+      });
+      await persistUsage(result, model, options);
+      return (
+        result.text ||
+        'Sorry, I could not generate a response right now. Please try again in a moment.'
+      );
+    } catch (err) {
+      lastError = err;
+      const next = candidates[i + 1];
+      if (!next) break;
+      console.warn(
+        `⚠️ ${model.provider}/${model.id} failed (${redactSecrets(err?.message || err)}), falling back to ${next.model.provider}/${next.model.id}`
+      );
     }
-    console.warn(
-      `⚠️ ${model.provider}/${model.id} failed, falling back to master ${master.model.provider}/${master.model.id}`
-    );
-    result = await dispatchModel({
-      model: master.model,
-      apiKey: master.apiKey,
-      providerConfig: master.providerConfig,
-      systemInstruction,
-      userQuery,
-    });
-    await persistUsage(result, master.model, options);
-    return (
-      result.text ||
-      'Sorry, I could not generate a response right now. Please try again in a moment.'
-    );
   }
 
-  await persistUsage(result, model, options);
-
-  return (
-    result.text ||
-    'Sorry, I could not generate a response right now. Please try again in a moment.'
-  );
+  if (lastError instanceof QuotaExceededError) throw lastError;
+  throw new Error(redactSecrets(lastError?.message || lastError || 'AI request failed'));
 }
 
 export function listSupportedModels() {

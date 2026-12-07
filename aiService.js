@@ -5,6 +5,8 @@
 export {
   generateAiReply,
   resolveTenantAi,
+  listAiCandidates,
+  describeTenantAi,
   listSupportedModels,
   peekActiveAi,
 } from './aiRouter.js';

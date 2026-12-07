@@ -77,6 +77,10 @@ export const TENANT_AI_PROVIDERS = [
   { id: 'anthropic', label: 'Anthropic Claude' },
 ];
 
+export const TENANT_KEY_PROVIDERS = TENANT_AI_PROVIDERS.filter((p) => p.id !== 'master');
+
+export const AI_FALLBACK_ORDER = ['deepseek', 'groq', 'gemini', 'anthropic'];
+
 export const DEFAULT_MODEL_BY_PROVIDER = {
   deepseek: 'deepseek-chat',
   groq: 'llama-3.3-70b-versatile',

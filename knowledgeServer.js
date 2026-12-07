@@ -131,6 +131,7 @@ import {
   isTenantWhatsAppConnected,
 } from './bulkSender.js';
 import { previewTenantChat } from './tenantPrompt.js';
+import { describeTenantAi } from './aiRouter.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -538,11 +539,13 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   });
 
   app.get('/api/tenant/me', requireTenant, async (req, res) => {
+    const row = await getTenantById(req.session.tenantId);
     const tenant = await getPublicTenantById(req.session.tenantId);
     const impersonating = Boolean(req.session.authenticated && req.session.impersonating);
     res.json({
       ok: true,
       tenant,
+      effective_ai: describeTenantAi(row),
       impersonating,
       adminUsername: impersonating ? req.session.username || 'admin' : null,
     });

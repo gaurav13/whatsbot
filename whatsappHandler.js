@@ -4,7 +4,7 @@ import {
   setActiveFile,
   loadActiveKnowledgeBase,
 } from './knowledgeManager.js';
-import { generateAiReply, peekActiveAi } from './aiRouter.js';
+import { generateAiReply, describeTenantAi, peekActiveAi } from './aiRouter.js';
 import {
   getTokenUsageSummary,
   QuotaExceededError,
@@ -14,6 +14,7 @@ import {
   isTenantPlanActive,
   isTenantPhoneMuted,
   isBotMuteEnabled,
+  getTenantProviderKeys,
 } from './db.js';
 import {
   hydrateUserSession,
@@ -129,10 +130,14 @@ async function notifySubscriptionExpired(sock, jid) {
 
 async function getAiReply(userQuery, jid, tenant) {
   const built = await buildTenantSystemInstruction(tenant);
-  const active = peekActiveAi();
+  const effective = describeTenantAi(tenant);
+  const platform = peekActiveAi();
   console.log(
     `🤖 AI tenant=${tenant?.id || 'n/a'} type=${tenant?.business_type || 'n/a'} ` +
-      `kb=${built.knowledgeSource} ${active.activeProvider}/${active.activeModel} user=${phoneFromJid(jid)}`
+      `kb=${built.knowledgeSource} preferred=${effective.preferred_provider} ` +
+      `effective=${effective.provider}/${effective.model} ` +
+      `billing=${effective.billing_source || 'n/a'} ` +
+      `platformDefault=${platform.activeProvider}/${platform.activeModel} user=${phoneFromJid(jid)}`
   );
   return generateAiReply(userQuery, built.systemInstruction, {
     jid,
@@ -175,7 +180,8 @@ async function formatTokenUsageReply(jid, tenant) {
 }
 
 function getTenantHasOwnKey(tenant) {
-  return Boolean(tenant?.custom_api_key || tenant?.gemini_api_key || tenant?.groq_api_key);
+  const keys = getTenantProviderKeys(tenant);
+  return Object.values(keys || {}).some(Boolean);
 }
 
 function parseAdminCommand(text) {

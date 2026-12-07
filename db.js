@@ -16,6 +16,7 @@ import {
   normalizeOptionalEmail,
 } from './tenantCatalog.js';
 import { normalizeQuickReplies } from './quickReplies.js';
+import { TENANT_KEY_PROVIDERS, normalizeAiProvider } from './aiConfigStore.js';
 import {
   DEFAULT_REMINDER_TZ,
   DEFAULT_REMINDER_TEMPLATE,
@@ -204,6 +205,7 @@ export async function initDatabase() {
   );
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_model TEXT;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS custom_api_key TEXT;`);
+  await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS ai_provider_keys JSONB NOT NULL DEFAULT '{}'::jsonb;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS phone TEXT;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS business_category TEXT;`);
   await pool.query(`ALTER TABLE tenants ADD COLUMN IF NOT EXISTS quick_replies JSONB;`);
@@ -1064,8 +1066,53 @@ function publicTenant(row) {
     gemini_api_key_masked: maskSecret(gemini),
     groq_api_key_masked: maskSecret(groq),
     custom_api_key_masked: maskSecret(decryptSecret(row.custom_api_key)),
+    provider_keys: publicProviderKeyStatus(row),
     quick_replies: normalizeQuickReplies(row.quick_replies, row.business_category),
   };
+}
+
+function parseProviderKeyMap(raw) {
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      obj = {};
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  return obj;
+}
+
+export function getTenantProviderKeys(row) {
+  const stored = parseProviderKeyMap(row?.ai_provider_keys);
+  const keys = {};
+  for (const p of TENANT_KEY_PROVIDERS) {
+    keys[p.id] = decryptSecret(stored[p.id]) || null;
+  }
+  if (!keys.gemini) keys.gemini = decryptSecret(row?.gemini_api_key) || null;
+  if (!keys.groq) keys.groq = decryptSecret(row?.groq_api_key) || null;
+  const preferred = normalizeAiProvider(row?.ai_provider);
+  const custom = decryptSecret(row?.custom_api_key);
+  if (custom && preferred !== 'master' && !keys[preferred]) {
+    keys[preferred] = custom;
+  }
+  return keys;
+}
+
+function publicProviderKeyStatus(row) {
+  const keys = getTenantProviderKeys(row);
+  const out = {};
+  for (const p of TENANT_KEY_PROVIDERS) {
+    const value = keys[p.id];
+    out[p.id] = {
+      id: p.id,
+      label: p.label,
+      hasKey: Boolean(value),
+      masked: maskSecret(value),
+    };
+  }
+  return out;
 }
 
 export function getTenantSecrets(row) {
@@ -1074,12 +1121,20 @@ export function getTenantSecrets(row) {
       geminiApiKey: null,
       groqApiKey: null,
       customApiKey: null,
+      providerKeys: {
+        deepseek: null,
+        groq: null,
+        gemini: null,
+        anthropic: null,
+      },
     };
   }
+  const providerKeys = getTenantProviderKeys(row);
   return {
-    geminiApiKey: decryptSecret(row.gemini_api_key),
-    groqApiKey: decryptSecret(row.groq_api_key),
+    geminiApiKey: providerKeys.gemini,
+    groqApiKey: providerKeys.groq,
     customApiKey: decryptSecret(row.custom_api_key),
+    providerKeys,
   };
 }
 
@@ -1191,12 +1246,12 @@ export async function updateTenantSettings(id, patch = {}) {
 
   const geminiIncoming = patch.geminiApiKey ?? patch.gemini_api_key;
   const groqIncoming = patch.groqApiKey ?? patch.groq_api_key;
-  const gemini =
+  let gemini =
     geminiIncoming === undefined ||
     isUnchangedSecret(geminiIncoming, maskSecret(decryptSecret(current.gemini_api_key)))
       ? current.gemini_api_key
       : encryptSecret(geminiIncoming);
-  const groq =
+  let groq =
     groqIncoming === undefined ||
     isUnchangedSecret(groqIncoming, maskSecret(decryptSecret(current.groq_api_key)))
       ? current.groq_api_key
@@ -1226,6 +1281,33 @@ export async function updateTenantSettings(id, patch = {}) {
     if (!isUnchangedSecret(next, masked)) customKey = encryptSecret(next);
   }
 
+  const currentKeyMap = parseProviderKeyMap(current.ai_provider_keys);
+  const nextKeyMap = { ...currentKeyMap };
+  const incomingKeys = patch.provider_keys || patch.providerKeys || {};
+  const clearKeys = Array.isArray(patch.clear_provider_keys)
+    ? patch.clear_provider_keys
+    : Array.isArray(patch.clearProviderKeys)
+      ? patch.clearProviderKeys
+      : [];
+  for (const p of TENANT_KEY_PROVIDERS) {
+    const id = p.id;
+    if (clearKeys.map(String).includes(id) || incomingKeys[id] === '__clear__') {
+      nextKeyMap[id] = null;
+      continue;
+    }
+    if (incomingKeys[id] === undefined) continue;
+    const masked = maskSecret(decryptSecret(currentKeyMap[id]) || (id === 'gemini' ? decryptSecret(current.gemini_api_key) : id === 'groq' ? decryptSecret(current.groq_api_key) : null));
+    if (isUnchangedSecret(incomingKeys[id], masked)) continue;
+    nextKeyMap[id] = encryptSecret(incomingKeys[id]);
+  }
+  if (aiProvider !== 'master' && customKey !== current.custom_api_key) {
+    nextKeyMap[aiProvider] = customKey;
+  }
+  if (clearKeys.includes('gemini') || incomingKeys.gemini === '__clear__') gemini = null;
+  else if (nextKeyMap.gemini) gemini = nextKeyMap.gemini;
+  if (clearKeys.includes('groq') || incomingKeys.groq === '__clear__') groq = null;
+  else if (nextKeyMap.groq) groq = nextKeyMap.groq;
+
   const quickReplies =
     patch.quick_replies !== undefined || patch.quickReplies !== undefined
       ? normalizeQuickReplies(patch.quick_replies ?? patch.quickReplies, category)
@@ -1246,7 +1328,8 @@ export async function updateTenantSettings(id, patch = {}) {
         ai_provider = $10,
         ai_model = $11,
         custom_api_key = $12,
-        quick_replies = $13::jsonb
+        quick_replies = $13::jsonb,
+        ai_provider_keys = $14::jsonb
     WHERE id = $1
     RETURNING *;
     `,
@@ -1264,6 +1347,7 @@ export async function updateTenantSettings(id, patch = {}) {
       aiModel,
       customKey,
       JSON.stringify(quickReplies),
+      JSON.stringify(nextKeyMap),
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1399,11 +1483,12 @@ export async function listTenantsAdmin() {
         0,
         (Number(row.message_quota) || 1000) - (Number(row.messages_used) || 0)
       ),
-      api_key_type: gemini || groq || custom ? 'BYOK' : 'MASTER',
+      api_key_type: Object.values(getTenantProviderKeys(row)).some(Boolean) ? 'BYOK' : 'MASTER',
       has_gemini_key: Boolean(gemini),
       has_groq_key: Boolean(groq),
       has_custom_api_key: Boolean(custom),
       custom_api_key_masked: maskSecret(custom),
+      provider_keys: publicProviderKeyStatus(row),
       ai_provider: row.ai_provider || 'deepseek',
       ai_model: row.ai_model || '',
       prompt_tokens: row.prompt_tokens || 0,
@@ -1489,6 +1574,10 @@ export async function adminUpdateTenant(id, patch = {}) {
       customKey = encryptSecret(patch.custom_api_key);
     }
   }
+  const nextKeyMap = { ...parseProviderKeyMap(current.ai_provider_keys) };
+  if (aiProvider !== 'master' && customKey !== current.custom_api_key) {
+    nextKeyMap[aiProvider] = customKey;
+  }
 
   const whatsappEnabled = current.is_platform
     ? true
@@ -1533,7 +1622,8 @@ export async function adminUpdateTenant(id, patch = {}) {
         bulk_enabled = $13,
         whatsapp_fetch_enabled = $14,
         bot_mute_enabled = $15,
-        reminders_enabled = $16
+        reminders_enabled = $16,
+        ai_provider_keys = $17::jsonb
     WHERE id = $1
     RETURNING *;
     `,
@@ -1554,6 +1644,7 @@ export async function adminUpdateTenant(id, patch = {}) {
       whatsappFetchEnabled,
       botMuteEnabled,
       remindersEnabled,
+      JSON.stringify(nextKeyMap),
     ]
   );
   return publicTenant(result.rows[0]);
