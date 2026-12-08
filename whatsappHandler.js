@@ -233,6 +233,21 @@ function isStartKeyword(text) {
   return /^(start|resume|!start|!resume)$/i.test(String(text || '').trim());
 }
 
+function isHumanChatContent(msg) {
+  const m = msg?.message || {};
+  if (m.protocolMessage || m.senderKeyDistributionMessage || m.reactionMessage) return false;
+  if (String(getMessageText(msg) || '').trim()) return true;
+  return Boolean(
+    m.imageMessage ||
+      m.videoMessage ||
+      m.documentMessage ||
+      m.audioMessage ||
+      m.stickerMessage ||
+      m.contactMessage ||
+      m.locationMessage
+  );
+}
+
 export async function handleMessagesUpsert(sock, { messages, type } = {}, { tenant, getTenant } = {}) {
     wrapSocketSend(sock);
     if (type && type !== 'notify' && type !== 'append') return;
@@ -268,6 +283,7 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       await hydrateUserSession(chatJid);
 
       if (msg.key.fromMe) {
+        if (!isHumanChatContent(msg)) return;
         if (isBotOriginated(msg, chatJid)) return;
 
         const messageText = inboundText;
@@ -307,7 +323,6 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
           return;
         }
 
-        // Owner typed from the linked phone — auto-pause this chat for 30 minutes
         pauseAutomation(chatJid, {
           until: new Date(Date.now() + HUMAN_HANDOVER_MS).toISOString(),
           reason: 'owner-handover',

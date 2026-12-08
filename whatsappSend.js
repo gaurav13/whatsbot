@@ -4,6 +4,9 @@ const lastInboundAt = new Map();
 const RATE_MIN_MS = 3500;
 const botOutboundIds = new Set();
 const botSendDepth = new Map();
+/** JID → timestamp while a bot send's webhook echo may still arrive (ID mismatch). */
+const botEchoUntil = new Map();
+const BOT_ECHO_MS = 4_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -11,11 +14,40 @@ export function typingDelayMs() {
   return 1500 + Math.floor(Math.random() * 501);
 }
 
-export function rememberBotMessage(sent) {
-  const id = sent?.key?.id;
-  if (!id) return;
-  botOutboundIds.add(id);
-  setTimeout(() => botOutboundIds.delete(id), 120_000);
+function collectOutboundIds(sent) {
+  const ids = new Set();
+  const add = (value) => {
+    const s = String(value || '').trim();
+    if (!s || s.length < 6 || s.length > 128) return;
+    if (s.startsWith('evo-')) return;
+    ids.add(s);
+  };
+  add(sent?.key?.id);
+  add(sent?.keyId);
+  add(sent?.messageId);
+  add(sent?.id);
+  add(sent?.result?.key?.id);
+  add(sent?.result?.keyId);
+  add(sent?.result?.messageId);
+  add(sent?.result?.id);
+  add(sent?.data?.key?.id);
+  add(sent?.data?.keyId);
+  add(sent?.data?.id);
+  return ids;
+}
+
+export function rememberBotMessage(sent, jid) {
+  for (const id of collectOutboundIds(sent)) {
+    botOutboundIds.add(id);
+    setTimeout(() => botOutboundIds.delete(id), 120_000);
+  }
+  const key = String(jid || sent?.key?.remoteJid || '');
+  if (key) {
+    botEchoUntil.set(key, Date.now() + BOT_ECHO_MS);
+    setTimeout(() => {
+      if ((botEchoUntil.get(key) || 0) <= Date.now()) botEchoUntil.delete(key);
+    }, BOT_ECHO_MS + 50);
+  }
 }
 
 export function beginBotSend(jid) {
@@ -31,8 +63,12 @@ export function endBotSend(jid) {
 }
 
 export function isBotOriginated(msg, jid) {
-  if (msg?.key?.id && botOutboundIds.has(msg.key.id)) return true;
-  return (botSendDepth.get(String(jid || msg?.key?.remoteJid || '')) || 0) > 0;
+  const key = String(jid || msg?.key?.remoteJid || '');
+  const msgId = String(msg?.key?.id || msg?.id || '').trim();
+  if (msgId && botOutboundIds.has(msgId)) return true;
+  if ((botSendDepth.get(key) || 0) > 0) return true;
+  const echoUntil = botEchoUntil.get(key) || 0;
+  return Boolean(key && echoUntil && Date.now() < echoUntil);
 }
 
 function evolutionTenantId(sock) {
@@ -64,7 +100,7 @@ export function wrapSocketSend(sock) {
     beginBotSend(jid);
     try {
       const sent = await original(jid, content, options);
-      rememberBotMessage(sent);
+      rememberBotMessage(sent, jid);
       return sent;
     } finally {
       endBotSend(jid);
@@ -110,7 +146,7 @@ export async function sendWithTyping(sock, jid, text) {
     beginBotSend(jid);
     try {
       const sent = await dispatchSend(sock, jid, { text });
-      rememberBotMessage(sent);
+      rememberBotMessage(sent, jid);
       return sent;
     } finally {
       endBotSend(jid);

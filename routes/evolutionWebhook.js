@@ -48,6 +48,14 @@ function normalizeMessages(data) {
   return [];
 }
 
+function evolutionMessageBody(msg) {
+  if (msg?.message) return msg.message;
+  if (msg?.conversation) return { conversation: msg.conversation };
+  const text = msg?.text || msg?.msg || msg?.content?.text;
+  if (text) return { conversation: String(text) };
+  return null;
+}
+
 function isStatusOrGroup(jid) {
   const remote = String(jid || '');
   return !remote || remote === 'status@broadcast' || remote.endsWith('@g.us') || remote === 'status@broadcast';
@@ -90,21 +98,20 @@ async function handleEvolutionEvent(body) {
   for (const msg of messages) {
     const key = msg?.key || {};
     const remoteJid = key.remoteJid || msg.remoteJid;
-    if (key.fromMe || msg.fromMe) continue;
+    const fromMe = Boolean(key.fromMe || msg.fromMe);
     if (isStatusOrGroup(remoteJid)) continue;
-    if (!msg.message && !msg.conversation) continue;
+    const messageBody = evolutionMessageBody(msg);
+    if (!messageBody) continue;
     const id = key.id || msg.id || msg.messageId;
     if (rememberMessage(id)) continue;
     const baileysMsg = {
       key: {
         remoteJid,
-        fromMe: false,
+        fromMe,
         id,
         participant: key.participant,
       },
-      message:
-        msg.message ||
-        (msg.conversation ? { conversation: msg.conversation } : null),
+      message: messageBody,
       pushName: msg.pushName,
     };
     if (!baileysMsg.message) continue;

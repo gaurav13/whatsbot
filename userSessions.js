@@ -70,13 +70,23 @@ export function markTracked(jid) {
   return updateUserSession(jid, { tracked: true, automationEnabled: true });
 }
 
+const handoverMinutes = Math.max(1, Number(process.env.HUMAN_HANDOVER_MINUTES) || 30);
+export const HUMAN_HANDOVER_MS = handoverMinutes * 60 * 1000;
+
 export function setAutomationEnabled(jid, enabled) {
   if (enabled) return resumeAutomation(jid);
   return pauseAutomation(jid, { until: null, reason: 'manual' });
 }
 
 export function pauseAutomation(jid, { until = null, reason = 'manual' } = {}) {
-  console.log(`⏸️ Automation paused for ${jid} (${reason})`);
+  const phone = phoneFromJid(jid) || jid;
+  if (reason === 'owner-handover' || reason === 'manual-message') {
+    const ms = until ? Math.max(0, new Date(until).getTime() - Date.now()) : HUMAN_HANDOVER_MS;
+    const mins = Math.max(1, Math.round(ms / 60000));
+    console.log(`Paused AI replies for ${phone} for ${mins}m due to manual message`);
+  } else {
+    console.log(`⏸️ Automation paused for ${phone} (${reason})`);
+  }
   return updateUserSession(jid, {
     isPaused: true,
     pausedUntil: until,
@@ -85,7 +95,8 @@ export function pauseAutomation(jid, { until = null, reason = 'manual' } = {}) {
 }
 
 export function resumeAutomation(jid) {
-  console.log(`▶️ Automation resumed for ${jid}`);
+  const phone = phoneFromJid(jid) || jid;
+  console.log(`AI replies resumed for ${phone}`);
   return updateUserSession(jid, {
     isPaused: false,
     pausedUntil: null,
@@ -109,8 +120,6 @@ export function isPaused(jid) {
 export function isAutomationActive(jid) {
   return !isPaused(jid);
 }
-
-export const HUMAN_HANDOVER_MS = 30 * 60 * 1000;
 
 export function setVilasaActive(jid, active = true) {
   return updateUserSession(jid, { vilasaActive: Boolean(active) });
