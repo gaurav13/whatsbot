@@ -147,7 +147,7 @@ export function tenantLoginPage(errorMessage = '') {
         <label>Password</label><input name="password" type="password" required />
         <div class="row"><button type="submit">Sign in</button></div>
       </form>
-      <p class="meta" style="margin-top:14px">New client? <a href="/register">Create an account</a><br/>Platform operator? <a href="/operator">Operator login</a></p>
+      <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · New client? <a href="/register">Create an account</a><br/>Platform operator? <a href="/operator">Operator login</a></p>
     </div></div>`
   );
 }
@@ -180,7 +180,7 @@ export function tenantRegisterPage(errorMessage = '') {
         <input name="gemini_api_key" placeholder="AIza..." />
         <div class="row"><button type="submit">Create account</button></div>
       </form>
-      <p class="meta" style="margin-top:14px">Already registered? <a href="/login">Sign in</a></p>
+      <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · Already registered? <a href="/login">Sign in</a></p>
     </div></div>`
   );
 }

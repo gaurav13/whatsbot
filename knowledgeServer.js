@@ -23,6 +23,7 @@ import {
   tenantRegisterPage,
   tenantDashboardPage,
 } from './tenantPages.js';
+import { landingPageHtml, privacyPageHtml, termsPageHtml } from './landingPage.js';
 import {
   createTenant,
   authenticateTenant,
@@ -438,7 +439,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     res.status(200).json({
       ok: true,
       service: 'wbot',
-      routes: ['/login', '/register', '/dashboard', '/operator', '/admin/dashboard', '/admin/ai', '/demo'],
+      routes: ['/', '/privacy', '/terms', '/login', '/register', '/dashboard', '/operator', '/admin/dashboard', '/admin/ai', '/demo'],
     });
   });
 
@@ -516,7 +517,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   });
 
   app.get('/operator', (req, res) => {
-    if (req.session?.authenticated) return res.redirect('/');
+    if (req.session?.authenticated) return res.redirect('/admin/dashboard');
     res.type('html').send(loginPageHtml());
   });
 
@@ -531,7 +532,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     req.session.authenticated = true;
     req.session.username = String(username);
     req.session.impersonating = false;
-    return res.redirect('/');
+    return res.redirect('/admin/dashboard');
   });
 
   app.get('/dashboard', requireTenant, (_req, res) => {
@@ -1267,8 +1268,14 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   app.get('/', (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     if (req.session?.tenantId) return res.redirect('/dashboard');
-    if (!req.session?.authenticated) return res.redirect('/login');
-    res.type('html').send(qrPageHtml());
+    res.type('html').send(landingPageHtml());
+  });
+
+  app.get('/privacy', (_req, res) => {
+    res.type('html').send(privacyPageHtml());
+  });
+  app.get('/terms', (_req, res) => {
+    res.type('html').send(termsPageHtml());
   });
 
   // Everything below requires operator login
@@ -1322,6 +1329,9 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   // WhatsApp session disconnect (not web auth logout)
   app.post('/disconnect', handleWhatsAppDisconnect);
 
+  app.get('/qr', (_req, res) => {
+    res.type('html').send(qrPageHtml());
+  });
   app.get('/admin', (_req, res) => {
     res.redirect('/admin/dashboard');
   });
