@@ -89,10 +89,17 @@ function inspectAiError(err) {
     status === 502 ||
     status === 504 ||
     /unavailable|high demand|overloaded|503|502|504/.test(combined);
-  const timeout = /timeout|etimedout|econnreset|fetch failed|network/i.test(combined);
+  const timeout = /timeout|etimedout|econnreset|fetch failed|network|aborted/i.test(combined);
+  const notFound =
+    nestedStatus === 404 ||
+    status === 404 ||
+    /not_found|not found|404|does not exist|unknown model|invalid model|model.*not (found|supported)/.test(
+      combined
+    );
 
   let kind = 'error';
   if (invalidKey) kind = 'invalid_key';
+  else if (notFound) kind = 'not_found';
   else if (quota) kind = 'quota';
   else if (unavailable) kind = 'unavailable';
   else if (timeout) kind = 'timeout';
@@ -106,13 +113,15 @@ function inspectAiError(err) {
     skipMs:
       kind === 'invalid_key'
         ? 6 * 60 * 60 * 1000
-        : kind === 'quota'
-          ? 30 * 60 * 1000
-          : kind === 'unavailable'
-            ? 45 * 1000
-            : kind === 'timeout'
-              ? 20 * 1000
-              : 15 * 1000,
+        : kind === 'not_found'
+          ? 10 * 60 * 1000
+          : kind === 'quota'
+            ? 30 * 60 * 1000
+            : kind === 'unavailable'
+              ? 45 * 1000
+              : kind === 'timeout'
+                ? 20 * 1000
+                : 15 * 1000,
     summary: redactSecrets(
       [
         kind,
@@ -166,6 +175,27 @@ export function listAiSkipWarnings() {
     }));
 }
 
+const GEMINI_TIMEOUT_MS = 8_000;
+const GROQ_TIMEOUT_MS = 15_000;
+
+async function withTimeout(promise, ms, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`${label} timed out after ${ms}ms`);
+          err.code = 'ETIMEDOUT';
+          reject(err);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callOpenAiCompatible({
   apiKey,
   baseUrl,
@@ -174,10 +204,11 @@ async function callOpenAiCompatible({
   userQuery,
 }) {
   requireKey(model.provider, apiKey);
+  const timeoutMs = model.provider === 'groq' ? GROQ_TIMEOUT_MS : 25_000;
   const client = new OpenAI({
     apiKey,
     baseURL: baseUrl || undefined,
-    timeout: 40_000,
+    timeout: timeoutMs,
     maxRetries: 0,
   });
 
@@ -234,45 +265,45 @@ async function callAnthropic({ apiKey, model, systemInstruction, userQuery }) {
 
 async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
   requireKey('gemini', apiKey);
-  const ai = new GoogleGenAI({ apiKey });
+  const modelId = model.id;
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { timeout: GEMINI_TIMEOUT_MS },
+  });
 
-  const candidates = [
-    model.id,
-    'gemini-2.5-flash-lite',
-    'gemini-3-flash-preview',
-    'gemini-3.8-flash',
-  ].filter((id, i, arr) => arr.indexOf(id) === i);
-
-  let lastError;
-  for (const modelId of candidates) {
-    try {
-      const response = await ai.models.generateContent({
+  let response;
+  try {
+    response = await withTimeout(
+      ai.models.generateContent({
         model: modelId,
         contents: userQuery,
         config: {
           systemInstruction,
           thinkingConfig: { thinkingBudget: 0 },
         },
-      });
-      const text = (response.text || '').trim();
-      if (text) {
-        return {
-          text,
-          usage: extractGeminiUsage(response),
-          modelId,
-        };
-      }
-    } catch (err) {
-      lastError = err;
-      const info = inspectAiError(err);
-      console.warn(
-        `⚠️ Gemini model ${modelId} failed (${info.summary}) key=${maskKeyTail(apiKey)}`
-      );
-      if (info.kind === 'invalid_key') break;
-    }
+      }),
+      GEMINI_TIMEOUT_MS,
+      `gemini/${modelId}`
+    );
+  } catch (err) {
+    const info = inspectAiError(err);
+    console.warn(
+      `⚠️ Gemini ${modelId} failed (${info.summary}) key=${maskKeyTail(apiKey)} — skipping remaining Gemini models, next provider`
+    );
+    throw err;
   }
 
-  throw lastError || new Error('Gemini returned an empty response');
+  const text = (response.text || '').trim();
+  if (!text) {
+    const empty = new Error(`gemini/${modelId} returned an empty response`);
+    empty.code = 'empty_response';
+    throw empty;
+  }
+  return {
+    text,
+    usage: extractGeminiUsage(response),
+    modelId,
+  };
 }
 
 function extractGeminiUsage(response) {

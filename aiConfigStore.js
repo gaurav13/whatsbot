@@ -95,7 +95,8 @@ export const TENANT_AI_PROVIDERS = [
 
 export const TENANT_KEY_PROVIDERS = TENANT_AI_PROVIDERS.filter((p) => p.id !== 'master');
 
-export const AI_FALLBACK_ORDER = ['deepseek', 'groq', 'gemini', 'anthropic'];
+/** After the preferred provider, Groq is first so Gemini 503/timeout/404 fail over to Llama quickly. */
+export const AI_FALLBACK_ORDER = ['groq', 'deepseek', 'gemini', 'anthropic'];
 
 export const DEFAULT_MODEL_BY_PROVIDER = {
   deepseek: 'deepseek-chat',
