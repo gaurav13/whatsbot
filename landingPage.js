@@ -25,7 +25,7 @@ export function landingPageHtml() {
       --radius: 22px;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
+    html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: clip; }
     html { scroll-behavior: smooth; }
     body {
       font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
@@ -45,12 +45,25 @@ export function landingPageHtml() {
       background: color-mix(in srgb, var(--glass) 80%, transparent);
       border-bottom: 1px solid rgba(216,224,234,.7);
     }
-    .nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; min-width: 0; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: -.03em; text-decoration: none; min-width: 0; }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 0; min-width: 0; position: relative;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: -.03em; text-decoration: none; min-width: 0; flex: 0 0 auto; }
     .mark { width: 34px; height: 34px; flex: 0 0 auto; }
-    .nav-links { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-    .nav-links a { text-decoration: none; color: var(--muted); font-size: .92rem; font-weight: 600; }
+    .nav-end { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+    .nav-links { display: flex; gap: 18px; align-items: center; flex-wrap: nowrap; margin-inline-end: 8px; }
+    .nav-links a { text-decoration: none; color: var(--muted); font-size: .92rem; font-weight: 600; white-space: nowrap; }
     .nav-links a:hover { color: var(--ink); }
+    .nav-login { text-decoration: none; color: var(--ink); font-size: .9rem; font-weight: 700; padding: 8px 10px; white-space: nowrap; }
+    .cta-short { display: none; }
+    .menu-btn {
+      display: none; width: 38px; height: 38px; padding: 0; margin: 0;
+      border: 1px solid var(--line); border-radius: 11px; background: #fff;
+      color: var(--ink); cursor: pointer; flex: 0 0 38px; align-self: center;
+      place-content: center; place-items: center; line-height: 0; box-sizing: border-box;
+    }
+    .menu-btn svg { width: 18px; height: 14px; display: block; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
       border: 0; border-radius: 999px; padding: 11px 18px; font: inherit; font-weight: 750;
@@ -220,19 +233,65 @@ export function landingPageHtml() {
     }
     @media (max-width: 900px) {
       .hero-grid, .split, .steps, .quotes, .plans, .foot-grid { grid-template-columns: 1fr; }
-      .nav-links { display: none; }
-      .nav-links.open { display: flex; width: 100%; }
-      .nav-inner { flex-wrap: wrap; }
+      .nav-links { gap: 12px; }
+      .nav-links a { font-size: .86rem; }
       h1 { font-size: 2.05rem; }
       .hero { padding: 20px 0 8px; }
-      .float-chip { position: static; display: inline-flex; margin: 0 0 10px; max-width: 100%; }
       .plan.featured h3 { padding-right: 0; }
       .pop { position: static; display: inline-flex; margin-bottom: 8px; }
+    }
+    @media (max-width: 768px) {
+      html, body, .nav, .hero { overflow-x: clip; }
+      .wrap { width: calc(100% - 32px); }
+      .nav-inner { padding: 8px 0; gap: 8px; flex-wrap: nowrap; }
+      .brand { font-size: 1.02rem; gap: 8px; }
+      .mark { width: 30px; height: 30px; }
+      .nav-end { gap: 6px; flex: 0 0 auto; }
+      .nav-login { padding: 8px 8px; font-size: .86rem; }
+      .nav-cta { padding: 8px 12px; font-size: .82rem; }
+      .cta-full { display: none; }
+      .cta-short { display: inline; }
+      .menu-btn { display: inline-flex; }
+      .nav-links {
+        display: none; position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+        flex-direction: column; align-items: stretch; gap: 2px;
+        background: #fff; border: 1px solid var(--line); border-radius: 16px;
+        padding: 8px; box-shadow: 0 16px 40px rgba(15,23,42,.12); z-index: 50;
+      }
+      .nav-links a { padding: 11px 12px; border-radius: 12px; font-size: .92rem; }
+      .nav-links a:hover { background: #f3f6fb; }
+      .nav-links.open { display: flex; }
+      .hero { padding: 16px 0 10px; }
+      .hero-grid { gap: 18px; }
+      .kicker { font-size: .72rem; padding: 5px 10px; max-width: 100%; overflow-wrap: anywhere; }
+      h1 { font-size: 1.72rem; line-height: 1.16; letter-spacing: -.035em; margin: 12px 0 10px; }
+      .lede { font-size: .95rem; line-height: 1.5; max-width: none; }
+      .hero-cta {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 12px;
+      }
+      .hero-cta .btn { width: 100%; padding: 12px 12px; font-size: .9rem; }
+      .hero-cta .btn-wa { grid-column: 1 / -1; }
+      .trust { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .trust .pill {
+        justify-content: center; font-size: .72rem; padding: 7px 10px;
+        white-space: nowrap; min-width: 0;
+      }
+      .trust .pill:last-child { grid-column: 1 / -1; }
+      .stage { margin-top: 4px; }
+      .phone-wrap { width: min(100%, 340px); }
+      .float-chip {
+        right: 10px; top: 54px; max-width: min(148px, 48%); font-size: .64rem;
+        padding: 6px 8px; line-height: 1.25;
+      }
+      .phone { border-radius: 28px; padding: 10px 8px 12px; }
+      .screen { padding: 10px 9px 12px; border-radius: 20px; }
+      .bubble { font-size: .74rem; line-height: 1.35; padding: 8px 9px; }
     }
     @media (max-width: 560px) {
       .pipe { grid-template-columns: minmax(0, 1fr); }
       .wrap { width: calc(100% - 32px); }
       .arch-inner { padding-inline: 16px; }
+      .trust .pill { white-space: normal; text-align: center; line-height: 1.25; }
     }
   </style>
 </head>
@@ -249,15 +308,21 @@ export function landingPageHtml() {
         </svg>
         wbot
       </a>
-      <nav class="nav-links" id="navLinks">
-        <a href="#features">Product</a>
-        <a href="#how">Setup</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
-        <a href="/login">Login</a>
-        <a class="btn btn-wa" href="/register">Start 7-day trial</a>
-      </nav>
-      <button class="btn btn-ghost" id="menuBtn" type="button" style="display:none">Menu</button>
+      <div class="nav-end">
+        <nav class="nav-links" id="navLinks">
+          <a href="#features">Product</a>
+          <a href="#how">Setup</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <a class="nav-login" href="/login">Login</a>
+        <a class="btn btn-wa nav-cta" href="/register"><span class="cta-full">Start 7-day trial</span><span class="cta-short">Start trial</span></a>
+        <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false">
+          <svg viewBox="0 0 18 14" aria-hidden="true" focusable="false">
+            <path d="M1 2h16M1 7h16M1 12h16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -600,14 +665,18 @@ export function landingPageHtml() {
       renderPrices();
       var btn = document.getElementById('menuBtn');
       var links = document.getElementById('navLinks');
-      function syncMenu() {
-        btn.style.display = window.innerWidth < 900 ? 'inline-flex' : 'none';
-        if (window.innerWidth >= 900) links.classList.add('open');
-        else links.classList.remove('open');
+      function closeMenu() {
+        links.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
       }
-      btn.onclick = function () { links.classList.toggle('open'); };
-      window.addEventListener('resize', syncMenu);
-      syncMenu();
+      btn.onclick = function () {
+        var open = links.classList.toggle('open');
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      links.querySelectorAll('a').forEach(function (a) { a.addEventListener('click', closeMenu); });
+      window.addEventListener('resize', function () {
+        if (window.innerWidth > 768) closeMenu();
+      });
     })();
   </script>
 </body>
