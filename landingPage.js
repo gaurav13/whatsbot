@@ -213,10 +213,23 @@ export function landingPageHtml() {
     .foot {
       background: var(--deep); color: #dbe7f3; padding: 56px 0 28px;
     }
-    .foot-grid { display: grid; grid-template-columns: 1.5fr .7fr .7fr .9fr; gap: 24px; min-width: 0; }
+    .foot-grid { display: grid; grid-template-columns: 1.5fr 1.4fr .9fr; gap: 24px; min-width: 0; }
     .foot a { color: #9fd4ff; text-decoration: none; }
     .foot p { min-width: 0; overflow-wrap: anywhere; }
     .legal-links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .foot-cta, .foot-col, .foot-legal, .foot-menu { min-width: 0; }
+    .foot-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    a.btn.btn-wa.foot-trial {
+      background: #22c55e !important;
+      background-image: none !important;
+      color: #052e16 !important;
+      box-shadow: none !important;
+      filter: none !important;
+      text-shadow: none !important;
+      font-weight: 800;
+      -webkit-font-smoothing: antialiased;
+    }
+    .foot-login { margin: 0; }
     .copy-bar {
       display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       border-top: 1px solid #243044; margin-top: 28px; padding-top: 18px;
@@ -286,6 +299,28 @@ export function landingPageHtml() {
       .phone { border-radius: 28px; padding: 10px 8px 12px; }
       .screen { padding: 10px 9px 12px; border-radius: 20px; }
       .bubble { font-size: .74rem; line-height: 1.35; padding: 8px 9px; }
+      .foot-grid { grid-template-columns: 1fr; gap: 22px; }
+      .foot-cta, .foot-menu, .foot-legal { grid-column: 1 / -1; }
+      .foot-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .foot .hero-cta {
+        display: flex; flex-direction: column; align-items: stretch;
+        gap: 16px; margin: 20px 0 4px;
+      }
+      .foot .hero-cta .btn { width: 100%; grid-column: auto; }
+      a.btn.btn-wa.foot-trial {
+        background: #22c55e !important;
+        background-image: none !important;
+        color: #052e16 !important;
+        box-shadow: none !important;
+        filter: none !important;
+        text-shadow: none !important;
+      }
+      .foot-login {
+        padding: 12px 16px; margin: 0;
+        box-sizing: border-box;
+      }
+      .foot-legal { text-align: center; }
+      .foot-legal .legal-links { align-items: center; }
     }
     @media (max-width: 560px) {
       .pipe { grid-template-columns: minmax(0, 1fr); }
@@ -554,15 +589,16 @@ export function landingPageHtml() {
   <footer class="foot">
     <div class="wrap">
       <div class="foot-grid">
-        <div>
+        <div class="foot-cta">
           <h2 class="h2" style="color:#fff">Stop losing WhatsApp conversations to silent models.</h2>
           <p class="sub">Create a workspace, connect one number, and let failover + human takeover keep the thread professional.</p>
           <div class="hero-cta">
-            <a class="btn btn-wa" href="/register">Start 7-day trial</a>
-            <a class="btn btn-ghost" href="/login" style="background:#182433;color:#fff;border-color:#243044">Login</a>
+            <a class="btn btn-wa foot-trial" href="/register">Start 7-day trial</a>
+            <a class="btn btn-ghost foot-login" href="/login" style="background:#182433;color:#fff;border-color:#243044">Login</a>
           </div>
         </div>
-        <div>
+        <div class="foot-menu">
+        <div class="foot-col">
           <strong>Product</strong>
           <div class="legal-links">
             <a href="/#features">Capabilities</a>
@@ -570,7 +606,7 @@ export function landingPageHtml() {
             <a href="/demo">Website demo</a>
           </div>
         </div>
-        <div>
+        <div class="foot-col">
           <strong>Account</strong>
           <div class="legal-links">
             <a href="/login">Client login</a>
@@ -578,7 +614,8 @@ export function landingPageHtml() {
             <a href="/operator">Operator</a>
           </div>
         </div>
-        <div>
+        </div>
+        <div class="foot-legal">
           <strong>Legal</strong>
           <div class="legal-links">
             <a href="/privacy">Privacy Policy</a>
