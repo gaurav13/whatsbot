@@ -5,6 +5,7 @@ import {
 } from './db.js';
 import { setLeadIntake, getLeadIntake, clearLeadIntake } from './userSessions.js';
 import { SCHEDULE_MEETING_PROMPT } from './quickReplies.js';
+import { normalizePhoneForCountry } from './countries.js';
 
 export function parseContactDetails(text) {
   const raw = String(text || '').trim();
@@ -29,7 +30,7 @@ export function looksLikeContactMessage(text) {
   return true;
 }
 
-export function toUserJid(value) {
+export function toUserJid(value, countryOrTenant) {
   const raw = String(value || '').trim();
   if (!raw || raw.endsWith('@g.us') || raw === 'status@broadcast') return null;
 
@@ -38,23 +39,21 @@ export function toUserJid(value) {
     const num = String(user || '')
       .split(':')[0]
       .replace(/\D/g, '');
-    if (num.length < 10) return null;
+    if (num.length < 8) return null;
     return `${num}@s.whatsapp.net`;
   }
 
-  let digits = raw.replace(/\D/g, '');
-  if (digits.startsWith('0')) digits = digits.slice(1);
-  if (digits.length === 10) digits = `91${digits}`;
-  if (digits.length < 10 || digits.length > 15) return null;
+  const digits = normalizePhoneForCountry(raw, countryOrTenant);
+  if (!digits) return null;
   return `${digits}@s.whatsapp.net`;
 }
 
 function ownerAlertJid(tenant, sock, customerJid) {
-  const customer = toUserJid(customerJid);
-  const explicit = toUserJid(tenant?.alert_phone);
+  const customer = toUserJid(customerJid, tenant);
+  const explicit = toUserJid(tenant?.alert_phone, tenant);
   if (explicit && explicit !== customer) return explicit;
 
-  const linked = toUserJid(tenant?.linked_whatsapp || sock?.user?.id);
+  const linked = toUserJid(tenant?.linked_whatsapp || sock?.user?.id, tenant);
   if (linked && linked !== customer) return linked;
 
   return explicit || linked || null;

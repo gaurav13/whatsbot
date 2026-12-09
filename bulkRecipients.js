@@ -1,15 +1,11 @@
 /** Phone normalize + CSV/paste parsing for Bulk Messaging (no sending). */
 
+import { normalizePhoneForCountry, tenantPhoneContext } from './countries.js';
+
 const MAX_ROWS = 5000;
 
-export function normalizeBulkPhone(raw) {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return null;
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
-  if (digits.length === 10) digits = `91${digits}`;
-  if (digits.length < 10 || digits.length > 15) return null;
-  return digits;
+export function normalizeBulkPhone(raw, countryOrTenant) {
+  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(null));
 }
 
 function splitCsvLine(line) {
@@ -52,7 +48,7 @@ function headerIndex(cells) {
   return looksLikeHeader ? { phone: phone >= 0 ? phone : 0, name: name >= 0 ? name : -1 } : null;
 }
 
-export function parseBulkCsv(text) {
+export function parseBulkCsv(text, countryOrTenant) {
   const raw = String(text || '').replace(/^\uFEFF/, '');
   const lines = raw.split(/\r?\n/).filter((line) => String(line).trim());
   const invalid = [];
@@ -87,7 +83,7 @@ export function parseBulkCsv(text) {
       skippedEmpty += 1;
       continue;
     }
-    const phone = normalizeBulkPhone(phoneRaw);
+    const phone = normalizeBulkPhone(phoneRaw, countryOrTenant);
     if (!phone) {
       invalid.push({ row: i + 1, raw: phoneRaw, reason: 'Invalid phone' });
       continue;
@@ -116,7 +112,7 @@ export function parseBulkCsv(text) {
   };
 }
 
-export function parseBulkPaste(text) {
+export function parseBulkPaste(text, countryOrTenant) {
   const chunks = String(text || '')
     .split(/[\n,;]+/)
     .map((part) => part.trim())
@@ -131,7 +127,7 @@ export function parseBulkPaste(text) {
       skippedEmpty += 1;
       continue;
     }
-    const phone = normalizeBulkPhone(chunk);
+    const phone = normalizeBulkPhone(chunk, countryOrTenant);
     if (!phone) {
       invalid.push({ raw: chunk, reason: 'Invalid phone' });
       continue;
@@ -154,11 +150,11 @@ export function parseBulkPaste(text) {
   };
 }
 
-export function mergeSavedContacts({ chats = [], leads = [] } = {}) {
+export function mergeSavedContacts({ chats = [], leads = [], countryOrTenant } = {}) {
   const map = new Map();
 
   const upsert = (rawPhone, extra = {}) => {
-    const phone = normalizeBulkPhone(rawPhone);
+    const phone = normalizeBulkPhone(rawPhone, countryOrTenant);
     if (!phone) return;
     const prev = map.get(phone) || {
       phone,
@@ -225,13 +221,14 @@ export function isExcludedWhatsAppJid(jid) {
   );
 }
 
-export function normalizeWhatsAppFetchEntries(rawItems = []) {
+export function normalizeWhatsAppFetchEntries(rawItems = [], countryOrTenant) {
   const map = new Map();
   for (const item of rawItems) {
     const jid = rawJidFromContact(item);
     if (isExcludedWhatsAppJid(jid)) continue;
     const phone = normalizeBulkPhone(
-      jid.split('@')[0] || item?.phone || item?.number || ''
+      jid.split('@')[0] || item?.phone || item?.number || '',
+      countryOrTenant
     );
     if (!phone) continue;
     const name = String(

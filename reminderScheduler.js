@@ -48,7 +48,7 @@ async function processCycle(cycleRow) {
   const account = loaded.account;
   const tenant = await getTenantById(loaded.tenant_id);
   const now = new Date();
-  const tz = account?.timezone || 'Asia/Kolkata';
+  const tz = account?.timezone || tenant?.timezone || 'Asia/Kolkata';
 
   const skipAndRelease = async (reason, nextAt) => {
     await setCycleNextRemindAt(loaded.id, nextAt ?? null);
@@ -69,7 +69,7 @@ async function processCycle(cycleRow) {
   }
 
   if (account.skip_if_muted !== false) {
-    const muted = await isTenantPhoneMuted(loaded.tenant_id, account.phone);
+    const muted = await isTenantPhoneMuted(loaded.tenant_id, account.phone, tenant);
     if (muted) {
       await skipAndRelease('muted', backoff(now, 24 * 60 * 60 * 1000));
       return;
@@ -129,7 +129,7 @@ async function processCycle(cycleRow) {
       dueDate: resolveReminderDueDate(account, live.due_date),
       period,
     });
-    const jid = toUserJid(account.phone);
+    const jid = toUserJid(account.phone, tenant);
     if (!jid || !text) {
       await insertReminderSendLog({
         tenantId: loaded.tenant_id,

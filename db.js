@@ -15,6 +15,12 @@ import {
   assertValidPhone,
   normalizeOptionalEmail,
 } from './tenantCatalog.js';
+import {
+  resolveCountry,
+  tenantPhoneContext,
+  normalizePhoneForCountry,
+  phoneVariantsForCountry,
+} from './countries.js';
 import { normalizeQuickReplies } from './quickReplies.js';
 import { TENANT_KEY_PROVIDERS, normalizeAiProvider } from './aiConfigStore.js';
 import {
@@ -313,6 +319,23 @@ async function initDatabaseOnce() {
   `);
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN leads_enabled SET DEFAULT FALSE`);
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN leads_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS country TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS dial_code TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS timezone TEXT;`);
+  await ddlQuery(pool, `
+    UPDATE tenants
+    SET country = COALESCE(NULLIF(country, ''), 'IN'),
+        dial_code = COALESCE(NULLIF(dial_code, ''), '+91'),
+        timezone = COALESCE(NULLIF(timezone, ''), 'Asia/Kolkata')
+    WHERE country IS NULL OR dial_code IS NULL OR timezone IS NULL
+      OR country = '' OR dial_code = '' OR timezone = ''
+  `);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN country SET DEFAULT 'IN'`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN dial_code SET DEFAULT '+91'`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN timezone SET DEFAULT 'Asia/Kolkata'`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN country SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN dial_code SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN timezone SET NOT NULL`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
   await ddlQuery(pool, `
     UPDATE tenants
@@ -1116,6 +1139,9 @@ function publicTenant(row) {
     reminders_enabled: row.reminders_enabled === true,
     setup_ai_enabled: row.setup_ai_enabled === true,
     leads_enabled: row.leads_enabled === true,
+    country: row.country || 'IN',
+    dial_code: row.dial_code || '+91',
+    timezone: row.timezone || 'Asia/Kolkata',
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -1215,6 +1241,8 @@ export async function createTenant({
   groqApiKey = null,
   tokenQuota = 50000,
   isPlatform = false,
+  country = null,
+  timezone = null,
 }) {
   const pool = await getPool();
   if (!pool) throw new Error('Database is not configured');
@@ -1225,7 +1253,9 @@ export async function createTenant({
     throw new Error('Password must be at least 8 characters.');
   }
 
-  const phoneNorm = assertValidPhone(phone);
+  const geo = resolveCountry(country);
+  const tz = String(timezone || geo.timezone).trim() || geo.timezone;
+  const phoneNorm = assertValidPhone(phone, geo);
   const emailNorm = normalizeOptionalEmail(email);
   const category = normalizeBusinessCategory(
     businessCategory || (businessType === 'real_estate' ? 'real_estate' : 'general')
@@ -1235,8 +1265,8 @@ export async function createTenant({
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, setup_ai_enabled, leads_enabled, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, $12, FALSE, $13, $14, NOW(), $15)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, setup_ai_enabled, leads_enabled, country, dial_code, timezone, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, $12, FALSE, $13, $14, $15, $16, $17, NOW(), $18)
     RETURNING *;
     `,
     [
@@ -1254,6 +1284,9 @@ export async function createTenant({
       Boolean(isPlatform),
       Boolean(isPlatform),
       Boolean(isPlatform),
+      geo.code,
+      geo.dial,
+      tz,
       Boolean(isPlatform) ? null : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
     ]
   );
@@ -1306,9 +1339,31 @@ export async function updateTenantSettings(id, patch = {}) {
         );
   const businessType = businessTypeFromCategory(category);
 
+  const countryPatch = patch.country !== undefined || patch.country_code !== undefined
+    ? resolveCountry(patch.country ?? patch.country_code)
+    : resolveCountry(current.country);
+  const timezonePatch =
+    patch.timezone !== undefined
+      ? String(patch.timezone || countryPatch.timezone).trim() || countryPatch.timezone
+      : patch.country !== undefined || patch.country_code !== undefined
+        ? countryPatch.timezone
+        : current.timezone || countryPatch.timezone;
+  const phoneCtx = {
+    ...countryPatch,
+    timezone: timezonePatch,
+    dial: current.dial_code && patch.country === undefined ? current.dial_code : countryPatch.dial,
+    dialDigits: String(
+      (patch.country !== undefined ? countryPatch.dial : current.dial_code || countryPatch.dial) || '+91'
+    ).replace(/\D/g, ''),
+  };
+  if (patch.country !== undefined || patch.country_code !== undefined) {
+    phoneCtx.dial = countryPatch.dial;
+    phoneCtx.dialDigits = countryPatch.dialDigits;
+  }
+
   const phone =
     patch.phone !== undefined
-      ? assertValidPhone(patch.phone)
+      ? assertValidPhone(patch.phone, phoneCtx)
       : current.phone;
   const email =
     patch.email !== undefined ? normalizeOptionalEmail(patch.email) : current.email;
@@ -1398,7 +1453,10 @@ export async function updateTenantSettings(id, patch = {}) {
         ai_model = $11,
         custom_api_key = $12,
         quick_replies = $13::jsonb,
-        ai_provider_keys = $14::jsonb
+        ai_provider_keys = $14::jsonb,
+        country = $15,
+        dial_code = $16,
+        timezone = $17
     WHERE id = $1
     RETURNING *;
     `,
@@ -1417,6 +1475,9 @@ export async function updateTenantSettings(id, patch = {}) {
       customKey,
       JSON.stringify(quickReplies),
       JSON.stringify(nextKeyMap),
+      phoneCtx.code,
+      phoneCtx.dial,
+      timezonePatch,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1541,6 +1602,9 @@ export async function listTenantsAdmin() {
       reminders_enabled: row.reminders_enabled === true,
       setup_ai_enabled: row.setup_ai_enabled === true,
       leads_enabled: row.leads_enabled === true,
+      country: row.country || 'IN',
+      dial_code: row.dial_code || '+91',
+      timezone: row.timezone || 'Asia/Kolkata',
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1686,6 +1750,21 @@ export async function adminUpdateTenant(id, patch = {}) {
       ? current.leads_enabled === true
       : Boolean(patch.leads_enabled);
 
+  const countryResolved =
+    patch.country !== undefined
+      ? resolveCountry(patch.country)
+      : resolveCountry(current.country);
+  const dialCode =
+    patch.country !== undefined
+      ? countryResolved.dial
+      : current.dial_code || countryResolved.dial;
+  const timezoneValue =
+    patch.timezone !== undefined
+      ? String(patch.timezone || countryResolved.timezone).trim() || countryResolved.timezone
+      : patch.country !== undefined
+        ? countryResolved.timezone
+        : current.timezone || countryResolved.timezone;
+
   const result = await pool.query(
     `
     UPDATE tenants
@@ -1706,7 +1785,10 @@ export async function adminUpdateTenant(id, patch = {}) {
         reminders_enabled = $16,
         ai_provider_keys = $17::jsonb,
         setup_ai_enabled = $18,
-        leads_enabled = $19
+        leads_enabled = $19,
+        country = $20,
+        dial_code = $21,
+        timezone = $22
     WHERE id = $1
     RETURNING *;
     `,
@@ -1730,6 +1812,9 @@ export async function adminUpdateTenant(id, patch = {}) {
       JSON.stringify(nextKeyMap),
       setupAiEnabled,
       leadsEnabled,
+      countryResolved.code,
+      dialCode,
+      timezoneValue,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -2170,23 +2255,12 @@ export async function listTenantRecentChatPhones(tenantId, { limit = 2000 } = {}
   return result.rows;
 }
 
-export function normalizeMutedPhone(raw) {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return null;
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
-  if (digits.length === 10) digits = `91${digits}`;
-  if (digits.length < 10 || digits.length > 15) return null;
-  return digits;
+export function normalizeMutedPhone(raw, countryOrTenant) {
+  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(countryOrTenant));
 }
 
-function mutedPhoneVariants(raw) {
-  const phone = normalizeMutedPhone(raw);
-  if (!phone) return [];
-  const variants = [phone];
-  if (phone.length === 12 && phone.startsWith('91')) variants.push(phone.slice(2));
-  if (phone.length === 10) variants.push(`91${phone}`);
-  return [...new Set(variants)];
+function mutedPhoneVariants(raw, countryOrTenant) {
+  return phoneVariantsForCountry(raw, countryOrTenant || tenantPhoneContext(countryOrTenant));
 }
 
 export async function listTenantMutedContacts(tenantId) {
@@ -2204,9 +2278,10 @@ export async function listTenantMutedContacts(tenantId) {
   return result.rows;
 }
 
-export async function isTenantPhoneMuted(tenantId, rawPhone) {
+export async function isTenantPhoneMuted(tenantId, rawPhone, countryOrTenant) {
   const pool = await getPool();
-  const variants = mutedPhoneVariants(rawPhone);
+  const ctx = countryOrTenant || (tenantId ? await getTenantById(tenantId) : null);
+  const variants = mutedPhoneVariants(rawPhone, ctx);
   if (!pool || !tenantId || !variants.length) return false;
   const result = await pool.query(
     `
@@ -2224,12 +2299,13 @@ export async function isTenantPhoneMuted(tenantId, rawPhone) {
 export async function upsertTenantMutedContacts(tenantId, entries = []) {
   const pool = await getPool();
   if (!pool || !tenantId) throw new Error('Database is not configured');
+  const ctx = await getTenantById(tenantId);
   const added = [];
   const skipped = [];
   const seen = new Set();
   for (const entry of Array.isArray(entries) ? entries : []) {
     const raw = typeof entry === 'string' ? entry : entry?.phone;
-    const phone = normalizeMutedPhone(raw);
+    const phone = normalizeMutedPhone(raw, ctx);
     const name = String(typeof entry === 'object' && entry ? entry.name || entry.label || '' : '').trim() || null;
     if (!phone) {
       skipped.push(String(raw || '').trim());
@@ -2253,7 +2329,8 @@ export async function upsertTenantMutedContacts(tenantId, entries = []) {
 
 export async function removeTenantMutedContact(tenantId, rawPhone) {
   const pool = await getPool();
-  const variants = mutedPhoneVariants(rawPhone);
+  const ctx = await getTenantById(tenantId);
+  const variants = mutedPhoneVariants(rawPhone, ctx);
   if (!pool || !tenantId || !variants.length) return false;
   const result = await pool.query(
     `
@@ -2268,10 +2345,11 @@ export async function removeTenantMutedContact(tenantId, rawPhone) {
 }
 
 export async function listTenantMutedSuggestions(tenantId) {
+  const ctx = await getTenantById(tenantId);
   const muted = await listTenantMutedContacts(tenantId);
   const mutedSet = new Set();
   for (const row of muted) {
-    for (const variant of mutedPhoneVariants(row.phone)) mutedSet.add(variant);
+    for (const variant of mutedPhoneVariants(row.phone, ctx)) mutedSet.add(variant);
   }
   const [chats, leads] = await Promise.all([
     listTenantRecentChatPhones(tenantId, { limit: 400 }),
@@ -2279,7 +2357,7 @@ export async function listTenantMutedSuggestions(tenantId) {
   ]);
   const map = new Map();
   for (const lead of leads) {
-    const phone = normalizeMutedPhone(lead.customer_phone);
+    const phone = normalizeMutedPhone(lead.customer_phone, ctx);
     if (!phone || mutedSet.has(phone)) continue;
     map.set(phone, {
       phone,
@@ -2288,7 +2366,7 @@ export async function listTenantMutedSuggestions(tenantId) {
     });
   }
   for (const chat of chats) {
-    const phone = normalizeMutedPhone(chat.phone);
+    const phone = normalizeMutedPhone(chat.phone, ctx);
     if (!phone || mutedSet.has(phone) || map.has(phone)) continue;
     map.set(phone, { phone, name: '', source: 'chat' });
   }
@@ -2474,8 +2552,9 @@ export async function releaseTenantOutboundLock(tenantId, owner) {
 export async function createReminderAccount(tenantId, input = {}) {
   const pool = await getPool();
   if (!pool || !tenantId) throw new Error('Database is not configured');
+  const tenant = await getTenantById(tenantId);
   const name = String(input.name || '').trim();
-  const phone = normalizeMutedPhone(input.phone);
+  const phone = normalizeMutedPhone(input.phone, tenant);
   if (!name) throw new Error('Customer name is required.');
   if (!phone) throw new Error('Enter a valid phone number.');
   const accountType = String(input.account_type || input.accountType || '').trim();
@@ -2494,7 +2573,9 @@ export async function createReminderAccount(tenantId, input = {}) {
   const template = String(input.template || DEFAULT_REMINDER_TEMPLATE).trim() || DEFAULT_REMINDER_TEMPLATE;
   const maxCap = Math.min(60, Math.max(0, Number(input.max_reminders_per_cycle ?? input.maxRemindersPerCycle ?? 8)));
   const skipIfMuted = input.skip_if_muted !== false && input.skipIfMuted !== false;
-  const timezone = String(input.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ;
+  const timezone = String(input.timezone || tenant?.timezone || DEFAULT_REMINDER_TZ).trim()
+    || tenant?.timezone
+    || DEFAULT_REMINDER_TZ;
   const notes = String(input.notes || '').trim() || null;
   const dueDate = parseOptionalDueDate(input.due_date ?? input.dueDate);
 
@@ -2613,9 +2694,10 @@ export async function getReminderAccount(tenantId, accountId) {
 export async function updateReminderAccount(tenantId, accountId, patch = {}) {
   const current = await getReminderAccount(tenantId, accountId);
   if (!current) throw new Error('Reminder account not found.');
+  const tenant = await getTenantById(tenantId);
   const name = patch.name !== undefined ? String(patch.name || '').trim() : current.name;
   if (!name) throw new Error('Customer name is required.');
-  const phone = patch.phone !== undefined ? normalizeMutedPhone(patch.phone) : current.phone;
+  const phone = patch.phone !== undefined ? normalizeMutedPhone(patch.phone, tenant) : current.phone;
   if (!phone) throw new Error('Enter a valid phone number.');
   const schedule = patch.schedule_kind || patch.day_of_month || patch.interval_days || patch.dayOfMonth || patch.intervalDays
     ? parseSchedule({ ...current, ...patch })
@@ -2637,7 +2719,9 @@ export async function updateReminderAccount(tenantId, accountId, patch = {}) {
     ? patch.skip_if_muted !== false && patch.skipIfMuted !== false
     : current.skip_if_muted;
   const timezone = patch.timezone !== undefined
-    ? String(patch.timezone || DEFAULT_REMINDER_TZ).trim() || DEFAULT_REMINDER_TZ
+    ? String(patch.timezone || tenant?.timezone || DEFAULT_REMINDER_TZ).trim()
+      || tenant?.timezone
+      || DEFAULT_REMINDER_TZ
     : current.timezone;
   const notes = patch.notes !== undefined ? String(patch.notes || '').trim() || null : current.notes;
   const dueDate =

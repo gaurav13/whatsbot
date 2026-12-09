@@ -1,3 +1,5 @@
+import { normalizePhoneForCountry } from './countries.js';
+
 export const BUSINESS_CATEGORIES = [
   { id: 'real_estate', label: 'Real Estate & Property' },
   { id: 'it_software', label: 'IT & Software Agency' },
@@ -24,15 +26,19 @@ export function categoryLabel(id) {
   return BUSINESS_CATEGORIES.find((c) => c.id === id)?.label || id || 'General';
 }
 
-export function normalizeTenantPhone(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits;
+export function normalizeTenantPhone(phone, countryOrTenant) {
+  if (countryOrTenant) {
+    return normalizePhoneForCountry(phone, countryOrTenant) || String(phone || '').replace(/\D/g, '');
+  }
+  return String(phone || '').replace(/\D/g, '');
 }
 
-export function assertValidPhone(phone) {
-  const digits = normalizeTenantPhone(phone);
-  if (digits.length < 10 || digits.length > 15) {
-    throw new Error('A valid phone number is required (10–15 digits).');
+export function assertValidPhone(phone, countryOrTenant) {
+  const digits = countryOrTenant
+    ? normalizePhoneForCountry(phone, countryOrTenant)
+    : String(phone || '').replace(/\D/g, '');
+  if (!digits || digits.length < 8 || digits.length > 15) {
+    throw new Error('A valid phone number is required, including country code (e.g. +91, +81, +61).');
   }
   return digits;
 }

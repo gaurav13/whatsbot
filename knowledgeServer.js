@@ -464,6 +464,8 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       businessName: body.business_name || body.businessName,
       businessCategory: body.business_category || body.businessCategory,
       businessType: body.business_type,
+      country: body.country,
+      timezone: body.timezone,
     };
   }
 
@@ -1165,7 +1167,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
         });
       }
       const raw = await listEvolutionPhonebook(req.session.tenantId);
-      const numbers = normalizeWhatsAppFetchEntries(raw);
+      const numbers = normalizeWhatsAppFetchEntries(raw, tenant);
       res.json({ ok: true, numbers, count: numbers.length });
     } catch (err) {
       res.status(err.status || 500).json({
@@ -1177,18 +1179,19 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.get('/api/tenant/bulk/contacts', async (req, res) => {
     try {
+      const tenant = await getTenantById(req.session.tenantId);
       const [chats, leads] = await Promise.all([
         listTenantRecentChatPhones(req.session.tenantId),
         listTenantLeads(req.session.tenantId, { limit: 2000 }),
       ]);
-      const contacts = mergeSavedContacts({ chats, leads });
+      const contacts = mergeSavedContacts({ chats, leads, countryOrTenant: tenant });
       res.json({ ok: true, contacts, count: contacts.length });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || String(err) });
     }
   });
 
-  app.post('/api/tenant/bulk/parse-csv', upload.single('file'), (req, res) => {
+  app.post('/api/tenant/bulk/parse-csv', upload.single('file'), async (req, res) => {
     try {
       if (!req.file?.buffer) {
         return res.status(400).json({ ok: false, error: 'Upload a .csv file.' });
@@ -1198,16 +1201,18 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       if (name && !name.endsWith('.csv') && mime && !/csv|text\/plain|octet-stream/i.test(mime)) {
         return res.status(400).json({ ok: false, error: 'Only .csv files are accepted.' });
       }
-      const parsed = parseBulkCsv(req.file.buffer.toString('utf8'));
+      const tenant = await getTenantById(req.session.tenantId);
+      const parsed = parseBulkCsv(req.file.buffer.toString('utf8'), tenant);
       res.json({ ok: true, ...parsed });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });
     }
   });
 
-  app.post('/api/tenant/bulk/parse-text', (req, res) => {
+  app.post('/api/tenant/bulk/parse-text', async (req, res) => {
     try {
-      const parsed = parseBulkPaste(req.body?.text || req.body?.numbers || '');
+      const tenant = await getTenantById(req.session.tenantId);
+      const parsed = parseBulkPaste(req.body?.text || req.body?.numbers || '', tenant);
       res.json({ ok: true, ...parsed });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });

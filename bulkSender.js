@@ -106,11 +106,11 @@ async function interruptibleSleep(job, ms) {
   return !job.cancelRequested;
 }
 
-function prepareRecipients(rawList) {
+function prepareRecipients(rawList, countryOrTenant) {
   const seen = new Set();
   const out = [];
   for (const row of rawList || []) {
-    const phone = normalizeBulkPhone(row?.phone || row);
+    const phone = normalizeBulkPhone(row?.phone || row, countryOrTenant);
     if (!phone || seen.has(phone)) continue;
     seen.add(phone);
     out.push({
@@ -223,7 +223,7 @@ async function runBulkJob(job) {
         break;
       }
 
-      const jid = toUserJid(row.phone);
+      const jid = toUserJid(row.phone, tenant);
       const text = applyBulkTemplate(job.template, row);
       if (!jid) {
         row.status = 'failed';
@@ -324,7 +324,8 @@ export async function startBulkJob(tenantId, { recipients, template } = {}) {
     throw error;
   }
 
-  const list = prepareRecipients(recipients);
+  const tenantRow = await getTenantById(id).catch(() => null);
+  const list = prepareRecipients(recipients, tenantRow);
   if (!list.length) {
     const error = new Error('Select at least one valid recipient.');
     error.status = 400;

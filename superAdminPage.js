@@ -1,5 +1,6 @@
 import { TENANT_AI_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
 import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
+import { COUNTRIES, WORKSPACE_TIMEZONES } from './countries.js';
 import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
 function selectHtml(className, options, selected) {
@@ -237,6 +238,8 @@ export function superAdminDashboardHtml() {
     const CATEGORY_LABELS = ${JSON.stringify(
       Object.fromEntries(BUSINESS_CATEGORIES.map((c) => [c.id, c.label]))
     )};
+    const COUNTRY_OPTS = ${JSON.stringify(COUNTRIES.map((c) => ({ id: c.code, label: `${c.name} (${c.dial})` })))};
+    const TZ_OPTS = ${JSON.stringify(WORKSPACE_TIMEZONES.map((tz) => ({ id: tz, label: tz })))};
 
     function badge(text, cls) {
       return '<span class="badge ' + (cls || '') + '">' + text + '</span>';
@@ -293,7 +296,11 @@ export function superAdminDashboardHtml() {
           '<div class="tenant-grid">' +
             '<div><span class="col-label">Business</span><div class="biz">' + (t.business_name || '') + (t.is_platform ? ' · platform' : '') + '</div>' +
             '<div class="email">' + (t.phone || '') + (t.email ? '<br>' + t.email : '') + '<br>' +
-            (t.business_category ? categoryLabel(t.business_category) : (t.business_type || '')) + '</div></div>' +
+            (t.business_category ? categoryLabel(t.business_category) : (t.business_type || '')) + '<br>' +
+            (t.dial_code || '+91') + ' · ' + (t.timezone || 'Asia/Kolkata') + '</div>' +
+            selectHtml('tenant-country', COUNTRY_OPTS, t.country || 'IN') +
+            selectHtml('tenant-tz', TZ_OPTS, t.timezone || 'Asia/Kolkata') +
+            '</div>' +
             '<div><span class="col-label">WhatsApp</span>' + wa + '<br>' + waAccess + '<br>' + waStatus + '</div>' +
             '<div><span class="col-label">AI</span>' + key +
             selectHtml('ai-provider', TENANT_AI_PROVIDERS, t.ai_provider || 'deepseek') +
@@ -372,7 +379,9 @@ export function superAdminDashboardHtml() {
               plan_expires_at: card.querySelector('.expires').value || null,
               ai_provider: card.querySelector('.ai-provider').value,
               ai_model: card.querySelector('.ai-model').value,
-              custom_api_key: card.querySelector('.ai-key').value
+              custom_api_key: card.querySelector('.ai-key').value,
+              country: card.querySelector('.tenant-country') && card.querySelector('.tenant-country').value,
+              timezone: card.querySelector('.tenant-tz') && card.querySelector('.tenant-tz').value
             })
           });
         } else if (act === 'renew') {

@@ -333,7 +333,7 @@ export async function handleMessagesUpsert(sock, { messages, type } = {}, { tena
       const senderJid = chatJid;
       if (liveTenant?.id && isBotMuteEnabled(liveTenant)) {
         const senderPhone = phoneFromJid(senderJid);
-        if (await isTenantPhoneMuted(liveTenant.id, senderPhone)) {
+        if (await isTenantPhoneMuted(liveTenant.id, senderPhone, liveTenant)) {
           console.log(`🔇 Bot off for ${senderPhone} — skipping auto-reply`);
           return;
         }

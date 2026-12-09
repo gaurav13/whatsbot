@@ -522,7 +522,7 @@ export function landingPageHtml() {
   <section class="section" id="pricing" style="padding-top:8px">
     <div class="wrap center">
       <h2 class="h2">Simple INR plans. Features match real workspaces.</h2>
-      <p class="sub">Starter is a 7-day free trial of a real workspace (1 number, 1,000 msgs/month, your credentials or managed usage). Growth and Business unlock reminders, outreach, and extra capacity — activated on your workspace.</p>
+      <p class="sub">Starter is a 7-day free trial of a real workspace (1 number, 50 messages to try live replies). Growth includes 1,000 messages / month. Business includes 4,000 / month, with higher limits available when you need them.</p>
       <div class="billing">
         <span>Monthly</span>
         <label class="switch"><input id="billYear" type="checkbox" /><span class="slider"></span></label>
@@ -537,10 +537,10 @@ export function landingPageHtml() {
           <p class="trial">Then upgrade to Growth or Business. No card required to start.</p>
           <ul>
             <li>1 WhatsApp number (admin-activated QR)</li>
-            <li>Knowledge-base AI replies</li>
+            <li>Knowledge-base replies</li>
             <li>Your own credentials or managed usage</li>
             <li>30-minute human takeover</li>
-            <li>1,000 messages / month · managed usage credits</li>
+            <li>50 messages included during the 7-day trial</li>
           </ul>
           <a class="btn btn-ghost" href="/register">Start 7-day trial</a>
         </article>
@@ -550,8 +550,8 @@ export function landingPageHtml() {
           <p class="sub" style="margin:0">Active shops &amp; agencies</p>
           <div class="price" data-plan="growth">₹999 <small>/ mo</small></div>
           <ul>
-            <li>Everything in Starter</li>
-            <li>Unlimited own-credential messages + managed backup</li>
+            <li>Everything in Starter, billed monthly</li>
+            <li>1,000 messages / month included</li>
             <li>Recurring &amp; Udhaar reminders with due dates</li>
             <li>Throttled B2B outreach campaigns</li>
             <li>Priority Automatic Failover Protection</li>
@@ -565,10 +565,10 @@ export function landingPageHtml() {
           <div class="price" data-plan="business">₹2,499 <small>/ mo</small></div>
           <ul>
             <li>Multiple workspaces / WhatsApp sessions</li>
+            <li>4,000 messages / month included</li>
+            <li>Custom message limits available — raise monthly capacity as the business grows, with pricing adjusted to match</li>
             <li>Full Multi-Engine Backup across every chat</li>
-            <li>Custom webhook &amp; CRM-style lead export</li>
-            <li>Dedicated onboarding &amp; priority support</li>
-            <li>Higher message &amp; usage credits</li>
+            <li>CRM-style lead export &amp; dedicated onboarding</li>
           </ul>
           <a class="btn btn-dark" href="/register">Talk to us · register</a>
         </article>
@@ -600,7 +600,7 @@ export function landingPageHtml() {
         </details>
         <details>
           <summary>What does the 7-day free trial include?</summary>
-          <p>Starter is a 7-day free trial of a real workspace: knowledge-base replies, your credentials or managed usage, 30-minute human takeover, one WhatsApp number, and default quotas. After 7 days, Growth or Business unlocks reminders, outreach, and extra capacity. See Terms for subscription details.</p>
+          <p>Starter is a 7-day free trial of a real workspace: knowledge-base replies, your credentials or managed usage, 30-minute human takeover, one WhatsApp number, and 50 messages to try live replies. After 7 days, Growth (1,000 messages / month) or Business (4,000 / month, with custom limits available) unlocks reminders, outreach, and extra capacity. See Terms for subscription details.</p>
         </details>
         <details>
           <summary>How long to go live?</summary>

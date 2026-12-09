@@ -1,5 +1,6 @@
 import { TENANT_AI_PROVIDERS, TENANT_KEY_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
 import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
+import { COUNTRIES, WORKSPACE_TIMEZONES } from './countries.js';
 import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
 function escapeHtml(value) {
@@ -28,6 +29,13 @@ const shell = (title, body) => `<!doctype html>
     h1 { margin:0 0 8px; font-size:1.4rem; }
     .sub { color:var(--muted); margin:0 0 18px; }
     label { display:block; font-size:.85rem; color:var(--muted); margin:10px 0 6px; }
+    .phone-field { display:flex; gap:8px; align-items:stretch; }
+    .phone-field input { flex:1; min-width:0; }
+    .dial-prefix {
+      display:inline-flex; align-items:center; justify-content:center;
+      min-width:58px; padding:0 10px; border:1px solid var(--line); border-radius:10px;
+      background:#182433; color:#dbeafe; font-weight:700; font-variant-numeric:tabular-nums;
+    }
     input, select, textarea { width:100%; border:1px solid var(--line); background:#0e1620; color:var(--text); border-radius:10px; padding:11px 12px; font:inherit; }
     textarea { min-height:120px; resize:vertical; }
     button { appearance:none; border:0; border-radius:10px; padding:10px 14px; font:inherit; font-weight:650; cursor:pointer; color:#fff; background:linear-gradient(180deg,#3b82f6,var(--accent)); }
@@ -163,8 +171,22 @@ export function tenantRegisterPage(errorMessage = '') {
       <form method="post" action="/register">
         <label>Business name</label>
         <input name="business_name" required placeholder="Vilasa Homes" />
+        <label>Country</label>
+        <select name="country" id="regCountry" required>
+          ${COUNTRIES.map(
+            (c) =>
+              `<option value="${escapeHtml(c.code)}" data-dial="${escapeHtml(c.dial)}" data-tz="${escapeHtml(c.timezone)}"${
+                c.code === 'IN' ? ' selected' : ''
+              }>${escapeHtml(c.name)} (${escapeHtml(c.dial)})</option>`
+          ).join('')}
+        </select>
+        <input type="hidden" name="timezone" id="regTimezone" value="Asia/Kolkata" />
         <label>Phone number</label>
-        <input name="phone" type="tel" required placeholder="9876543210" inputmode="tel" />
+        <div class="phone-field">
+          <span class="dial-prefix" id="regDial">+91</span>
+          <input name="phone" id="regPhone" type="tel" required placeholder="9876543210" inputmode="tel" autocomplete="tel" />
+        </div>
+        <p class="meta" id="regPhoneHint">Use your local number. We will store it as +91 … Include the country code if the number is not from this country.</p>
         <label>Email (optional)</label>
         <input name="email" type="email" placeholder="you@business.com" />
         <label>Password</label>
@@ -179,7 +201,27 @@ export function tenantRegisterPage(errorMessage = '') {
         <div class="row"><button type="submit">Create account</button></div>
       </form>
       <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · Already registered? <a href="/login">Sign in</a></p>
-    </div></div>`
+    </div></div>
+    <script>
+      (function () {
+        var sel = document.getElementById('regCountry');
+        var dial = document.getElementById('regDial');
+        var tz = document.getElementById('regTimezone');
+        var hint = document.getElementById('regPhoneHint');
+        var phone = document.getElementById('regPhone');
+        function sync() {
+          var opt = sel.options[sel.selectedIndex];
+          var code = opt.getAttribute('data-dial') || '+91';
+          dial.textContent = code;
+          tz.value = opt.getAttribute('data-tz') || 'Asia/Kolkata';
+          hint.textContent = 'Use your local number. We will store it as ' + code +
+            ' … Include a full international number if it is not from ' + opt.textContent.split(' (')[0] + '.';
+          phone.placeholder = code === '+61' ? '412345678' : code === '+81' ? '9012345678' : '9876543210';
+        }
+        sel.onchange = sync;
+        sync();
+      })();
+    </script>`
   );
 }
 
@@ -212,6 +254,17 @@ export function tenantDashboardPage() {
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Business &amp; API keys</h2>
         <label>Business name</label><input id="businessName" />
+        <label>Country</label>
+        <select id="workspaceCountry">
+          ${COUNTRIES.map(
+            (c) => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)} (${escapeHtml(c.dial)})</option>`
+          ).join('')}
+        </select>
+        <label>Timezone</label>
+        <select id="workspaceTimezone">
+          ${WORKSPACE_TIMEZONES.map((tz) => `<option value="${escapeHtml(tz)}">${escapeHtml(tz)}</option>`).join('')}
+        </select>
+        <p class="meta" id="workspaceDialHint">Phone numbers use this country’s dial code unless you type a full international number.</p>
         <label>Phone number</label><input id="phone" type="tel" required />
         <label>Email (optional)</label><input id="email" type="email" />
         <label>Business category</label>
@@ -619,6 +672,13 @@ export function tenantDashboardPage() {
       }
       const AI_MODELS = ${JSON.stringify(MODEL_CATALOG)};
       const AI_KEY_PROVIDERS = ${JSON.stringify(TENANT_KEY_PROVIDERS.map((p) => p.id))};
+      const COUNTRY_META = ${JSON.stringify(COUNTRIES)};
+      function formatWorkspaceTime(value) {
+        if (!value) return '';
+        var tz = window.__workspaceTz || 'Asia/Kolkata';
+        try { return new Date(value).toLocaleString(undefined, { timeZone: tz }); }
+        catch (e) { return new Date(value).toLocaleString(); }
+      }
 
       function fillAiModels(provider, selected) {
         const sel = document.getElementById('aiModel');
@@ -711,6 +771,19 @@ export function tenantDashboardPage() {
           (t.phone || '') + (t.email ? ' · ' + t.email : '') + ' · ' + (t.business_category || t.business_type);
         document.getElementById('businessName').value = t.business_name;
         document.getElementById('phone').value = t.phone || '';
+        document.getElementById('workspaceCountry').value = t.country || 'IN';
+        var tzSel = document.getElementById('workspaceTimezone');
+        if (t.timezone && ![...tzSel.options].some(function (o) { return o.value === t.timezone; })) {
+          var extra = document.createElement('option');
+          extra.value = t.timezone;
+          extra.textContent = t.timezone;
+          tzSel.appendChild(extra);
+        }
+        tzSel.value = t.timezone || 'Asia/Kolkata';
+        window.__workspaceTz = t.timezone || 'Asia/Kolkata';
+        document.getElementById('workspaceDialHint').textContent =
+          'Local numbers are stored with ' + (t.dial_code || '+91') +
+          '. Type a full +country number for other regions.';
         document.getElementById('email').value = t.email || '';
         document.getElementById('businessCategory').value = t.business_category || 'general';
         document.getElementById('aiProvider').value = t.ai_provider || 'deepseek';
@@ -964,6 +1037,15 @@ export function tenantDashboardPage() {
         else box.textContent = 'Requesting a fresh QR…';
       }
 
+      document.getElementById('workspaceCountry').onchange = () => {
+        var code = document.getElementById('workspaceCountry').value;
+        var meta = COUNTRY_META.find(function (c) { return c.code === code; });
+        if (meta) {
+          document.getElementById('workspaceTimezone').value = meta.timezone;
+          document.getElementById('workspaceDialHint').textContent =
+            'Local numbers are stored with ' + meta.dial + '. Type a full +country number for other regions.';
+        }
+      };
       document.getElementById('aiProvider').onchange = () => {
         fillAiModels(document.getElementById('aiProvider').value, '');
       };
@@ -987,6 +1069,8 @@ export function tenantDashboardPage() {
           business_name: document.getElementById('businessName').value,
           phone: document.getElementById('phone').value,
           email: document.getElementById('email').value,
+          country: document.getElementById('workspaceCountry').value,
+          timezone: document.getElementById('workspaceTimezone').value,
           business_category: document.getElementById('businessCategory').value,
           alert_phone: document.getElementById('alertPhone').value,
           ai_provider: document.getElementById('aiProvider').value,
@@ -1874,7 +1958,7 @@ export function tenantDashboardPage() {
         if (row.cycle_status === 'cancelled') return 'Cancelled';
         if (!row.next_remind_at) return 'Not scheduled';
         try {
-          return new Date(row.next_remind_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+          return formatWorkspaceTime(row.next_remind_at);
         } catch (e) {
           return String(row.next_remind_at);
         }
@@ -1912,7 +1996,7 @@ export function tenantDashboardPage() {
           const cycleId = row.open_cycle_id || '';
           const open = cycleId && (row.cycle_status === 'pending' || row.cycle_status === 'partial');
           const last = row.last_reminded_at
-            ? '<div class="sub meta">Last sent ' + htmlEsc(new Date(row.last_reminded_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) + '</div>'
+            ? '<div class="sub meta">Last sent ' + htmlEsc(formatWorkspaceTime(row.last_reminded_at)) + '</div>'
             : '';
           const type = row.account_type === 'udhaar' ? 'Udhaar' : 'Recurring';
           const pauseLabel = row.is_active === false ? 'Resume' : 'Pause';
@@ -2228,20 +2312,20 @@ export function tenantDashboardPage() {
               return '<div class="opt-card"><strong>' + htmlEsc(c.status) + '</strong> · ' +
                 htmlEsc(remMoney(c.remaining_amount)) + ' of ' + htmlEsc(remMoney(c.total_amount)) +
                 '<div class="sub meta">Due ' + htmlEsc(String(c.due_date || '').slice(0, 10)) +
-                (c.next_remind_at ? ' · next ' + htmlEsc(new Date(c.next_remind_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) : ' · no reminder scheduled') +
+                (c.next_remind_at ? ' · next ' + htmlEsc(formatWorkspaceTime(c.next_remind_at)) : ' · no reminder scheduled') +
                 '</div></div>';
             }).join('') || '<p class="meta">No cycles.</p>';
             const pays = (data.payments || []).map(function (p) {
               return '<div>' + htmlEsc(remMoney(p.amount)) + ' · ' + htmlEsc(p.status_after) +
                 (p.method ? ' · ' + htmlEsc(p.method) : '') +
-                '<div class="sub meta">' + htmlEsc(new Date(p.recorded_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) +
+                '<div class="sub meta">' + htmlEsc(formatWorkspaceTime(p.recorded_at)) +
                 (p.note ? ' · ' + htmlEsc(p.note) : '') + '</div></div>';
             }).join('') || '<p class="meta">No payments recorded.</p>';
             const logs = (data.logs || []).map(function (l) {
               return '<div class="' + (l.status === 'sent' ? 'log-ok' : l.status === 'failed' ? 'log-err' : '') + '">' +
                 htmlEsc(l.status) + (l.skip_reason ? ' · ' + htmlEsc(l.skip_reason) : '') +
                 (l.error ? ' · ' + htmlEsc(l.error) : '') +
-                '<div class="sub meta">' + htmlEsc(new Date(l.queued_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) + '</div></div>';
+                '<div class="sub meta">' + htmlEsc(formatWorkspaceTime(l.queued_at)) + '</div></div>';
             }).join('') || '<p class="meta">No reminder sends yet.</p>';
             document.getElementById('remHistBody').innerHTML =
               '<h3 style="margin:12px 0 6px;font-size:.95rem">Cycles</h3>' + cycles +
