@@ -292,11 +292,27 @@ async function initDatabaseOnce() {
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bot_mute_enabled BOOLEAN;`);
   await ddlQuery(pool, `
     UPDATE tenants
-    SET bot_mute_enabled = TRUE
+    SET bot_mute_enabled = FALSE
     WHERE bot_mute_enabled IS NULL
   `);
-  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT TRUE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET DEFAULT FALSE`);
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN bot_mute_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS setup_ai_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
+    UPDATE tenants
+    SET setup_ai_enabled = TRUE
+    WHERE setup_ai_enabled IS NULL
+  `);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN setup_ai_enabled SET DEFAULT FALSE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN setup_ai_enabled SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS leads_enabled BOOLEAN;`);
+  await ddlQuery(pool, `
+    UPDATE tenants
+    SET leads_enabled = TRUE
+    WHERE leads_enabled IS NULL
+  `);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN leads_enabled SET DEFAULT FALSE`);
+  await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN leads_enabled SET NOT NULL`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
   await ddlQuery(pool, `
     UPDATE tenants
@@ -1096,8 +1112,10 @@ function publicTenant(row) {
     whatsapp_status: whatsappStatusLabel(row),
     bulk_enabled: row.bulk_enabled === true,
     whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
-    bot_mute_enabled: row.bot_mute_enabled !== false,
+    bot_mute_enabled: row.bot_mute_enabled === true,
     reminders_enabled: row.reminders_enabled === true,
+    setup_ai_enabled: row.setup_ai_enabled === true,
+    leads_enabled: row.leads_enabled === true,
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -1217,8 +1235,8 @@ export async function createTenant({
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, TRUE, FALSE, NOW(), $12)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, setup_ai_enabled, leads_enabled, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, $12, FALSE, $13, $14, NOW(), $15)
     RETURNING *;
     `,
     [
@@ -1231,6 +1249,9 @@ export async function createTenant({
       encryptSecret(geminiApiKey),
       encryptSecret(groqApiKey),
       Number(tokenQuota) || 50000,
+      Boolean(isPlatform),
+      Boolean(isPlatform),
+      Boolean(isPlatform),
       Boolean(isPlatform),
       Boolean(isPlatform),
       Boolean(isPlatform) ? null : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
@@ -1516,8 +1537,10 @@ export async function listTenantsAdmin() {
       whatsapp_status: whatsappStatusLabel(row),
       bulk_enabled: row.bulk_enabled === true,
       whatsapp_fetch_enabled: row.whatsapp_fetch_enabled === true,
-      bot_mute_enabled: row.bot_mute_enabled !== false,
+      bot_mute_enabled: row.bot_mute_enabled === true,
       reminders_enabled: row.reminders_enabled === true,
+      setup_ai_enabled: row.setup_ai_enabled === true,
+      leads_enabled: row.leads_enabled === true,
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1645,13 +1668,23 @@ export async function adminUpdateTenant(id, patch = {}) {
 
   const botMuteEnabled =
     patch.bot_mute_enabled === undefined
-      ? current.bot_mute_enabled !== false
+      ? current.bot_mute_enabled === true
       : Boolean(patch.bot_mute_enabled);
 
   const remindersEnabled =
     patch.reminders_enabled === undefined
       ? current.reminders_enabled === true
       : Boolean(patch.reminders_enabled);
+
+  const setupAiEnabled =
+    patch.setup_ai_enabled === undefined
+      ? current.setup_ai_enabled === true
+      : Boolean(patch.setup_ai_enabled);
+
+  const leadsEnabled =
+    patch.leads_enabled === undefined
+      ? current.leads_enabled === true
+      : Boolean(patch.leads_enabled);
 
   const result = await pool.query(
     `
@@ -1671,7 +1704,9 @@ export async function adminUpdateTenant(id, patch = {}) {
         whatsapp_fetch_enabled = $14,
         bot_mute_enabled = $15,
         reminders_enabled = $16,
-        ai_provider_keys = $17::jsonb
+        ai_provider_keys = $17::jsonb,
+        setup_ai_enabled = $18,
+        leads_enabled = $19
     WHERE id = $1
     RETURNING *;
     `,
@@ -1693,6 +1728,8 @@ export async function adminUpdateTenant(id, patch = {}) {
       botMuteEnabled,
       remindersEnabled,
       JSON.stringify(nextKeyMap),
+      setupAiEnabled,
+      leadsEnabled,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1703,7 +1740,15 @@ export function isBulkEnabled(tenant) {
 }
 
 export function isBotMuteEnabled(tenant) {
-  return Boolean(tenant) && tenant.bot_mute_enabled !== false;
+  return Boolean(tenant) && tenant.bot_mute_enabled === true;
+}
+
+export function isSetupAiEnabled(tenant) {
+  return Boolean(tenant) && tenant.setup_ai_enabled === true;
+}
+
+export function isLeadsEnabled(tenant) {
+  return Boolean(tenant) && tenant.leads_enabled === true;
 }
 
 export function isRemindersEnabled(tenant) {
@@ -1728,6 +1773,14 @@ export async function setTenantBotMuteEnabled(id, enabled) {
 
 export async function setTenantRemindersEnabled(id, enabled) {
   return adminUpdateTenant(id, { reminders_enabled: Boolean(enabled) });
+}
+
+export async function setTenantSetupAiEnabled(id, enabled) {
+  return adminUpdateTenant(id, { setup_ai_enabled: Boolean(enabled) });
+}
+
+export async function setTenantLeadsEnabled(id, enabled) {
+  return adminUpdateTenant(id, { leads_enabled: Boolean(enabled) });
 }
 
 export async function deleteTenant(id) {

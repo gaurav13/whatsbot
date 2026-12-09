@@ -6,15 +6,19 @@ export function landingPageHtml() {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>wbot — WhatsApp AI that never goes silent</title>
-  <meta name="description" content="WhatsApp AI for Indian SMBs. Multi-model failover, BYOK, 30-minute human takeover, Udhaar reminders, and knowledge-base replies. Start free." />
+  <title>wbot — WhatsApp automation that never goes silent</title>
+  <meta name="description" content="WhatsApp automation for Indian SMBs. Always-on replies, automatic failover protection, 30-minute human takeover, Udhaar reminders, and knowledge-base replies. Start free." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
   <style>
     ${SLIM_SCROLLBAR_CSS}
     :root {
       --bg: #f3f6fb;
       --paper: #ffffff;
       --ink: #0b1220;
-      --muted: #5c6b7c;
+      --font: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+      --muted: #3d4d5c;
       --line: #d8e0ea;
       --wa: #25d366;
       --mint: #34d399;
@@ -28,13 +32,24 @@ export function landingPageHtml() {
     html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: clip; }
     html { scroll-behavior: smooth; }
     body {
-      font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+      font-family: var(--font);
+      font-size: 16px;
+      font-weight: 400;
       color: var(--ink);
       background:
         radial-gradient(900px 420px at 8% -10%, rgba(37,211,102,.18), transparent 55%),
         radial-gradient(700px 380px at 100% 0%, rgba(16,185,129,.10), transparent 50%),
         var(--bg);
-      line-height: 1.5;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    h1, h2, h3, .h2, .brand {
+      font-family: var(--font);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--ink);
     }
     a { color: inherit; }
     img, svg { max-width: 100%; display: block; }
@@ -66,7 +81,9 @@ export function landingPageHtml() {
     .menu-btn svg { width: 18px; height: 14px; display: block; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      border: 0; border-radius: 999px; padding: 11px 18px; font: inherit; font-weight: 750;
+      border: 0; border-radius: 999px; padding: 11px 18px;
+      font-family: var(--font); font-size: .95rem; font-weight: 700;
+      letter-spacing: -0.01em;
       text-decoration: none; cursor: pointer; white-space: nowrap;
     }
     .btn-wa { background: linear-gradient(180deg, #3ee57d, var(--wa)); color: #053218; box-shadow: 0 8px 20px rgba(37,211,102,.28); }
@@ -79,8 +96,8 @@ export function landingPageHtml() {
       background: #ecfdf3; color: #047857; border: 1px solid #bbf7d0;
       border-radius: 999px; padding: 6px 12px; font-size: .78rem; font-weight: 750;
     }
-    h1 { margin: 14px 0 12px; font-size: clamp(2rem, 4.4vw, 3.4rem); line-height: 1.08; letter-spacing: -.04em; }
-    .lede { color: var(--muted); font-size: 1.08rem; max-width: 540px; }
+    h1 { margin: 14px 0 12px; font-size: clamp(2rem, 4.4vw, 3.35rem); line-height: 1.15; letter-spacing: -0.02em; font-weight: 800; }
+    .lede { color: var(--muted); font-size: 1.05rem; line-height: 1.6; max-width: 540px; }
     .hero-cta { display: flex; gap: 10px; flex-wrap: wrap; margin: 18px 0 14px; }
     .trust { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: .78rem; font-weight: 650; }
     .pill {
@@ -115,8 +132,9 @@ export function landingPageHtml() {
     .chip-ok { background: #163226; color: #86efac; }
     .chip-warn { background: #3a3018; color: #fbbf24; }
     .stat {
-      display: inline-flex; align-items: center; gap: 6px; font-size: .72rem; font-weight: 750;
+      display: inline-flex; align-items: center; gap: 6px; font-size: .72rem; font-weight: 700;
       background: #ecfdf3; color: #047857; border-radius: 999px; padding: 4px 8px; margin: 0 6px 10px 0;
+      font-variant-numeric: tabular-nums;
     }
     .mini-chat { background: #0b141a; border-radius: 16px; padding: 12px; margin-top: 12px; min-width: 0; }
     .mini-chat .bubble { font-size: .76rem; }
@@ -125,8 +143,8 @@ export function landingPageHtml() {
     @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
     .section { padding: 52px 0; }
     .center { text-align: center; }
-    .h2 { margin: 0 0 8px; font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -.03em; }
-    .sub { color: var(--muted); margin: 0 auto 28px; max-width: 640px; }
+    .h2 { margin: 0 0 8px; font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -0.02em; font-weight: 800; line-height: 1.22; }
+    .sub { color: var(--muted); margin: 0 auto 28px; max-width: 640px; font-size: 1rem; line-height: 1.6; }
     .tabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 22px; }
     .tab {
       border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 9px 14px;
@@ -138,7 +156,7 @@ export function landingPageHtml() {
       background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
       padding: 24px; min-width: 0; box-shadow: 0 10px 30px rgba(15,23,42,.04); text-align: left;
     }
-    .card h3 { margin: 0 0 8px; font-size: 1.15rem; }
+    .card h3 { margin: 0 0 8px; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
     .card .sub { margin-left: 0; margin-right: 0; }
     .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
     .step { min-width: 0; }
@@ -151,8 +169,8 @@ export function landingPageHtml() {
       max-width: 1140px; width: 100%; margin-inline: auto; padding-inline: 24px;
       text-align: center; min-width: 0; box-sizing: border-box;
     }
-    .arch-inner .h2 { margin-inline: auto; text-align: center; max-width: 38rem; }
-    .arch .sub { color: #93a4b5; text-align: center; margin-inline: auto; max-width: 40rem; }
+    .arch-inner .h2 { margin-inline: auto; text-align: center; max-width: 38rem; color: #f3f6fb; }
+    .arch .sub { color: #c5d0dc; text-align: center; margin-inline: auto; max-width: 40rem; }
     .pipe {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-top: 32px;
       width: 100%; min-width: 0; text-align: left;
@@ -191,16 +209,19 @@ export function landingPageHtml() {
       line-height: 1; white-space: nowrap; z-index: 1;
     }
     .plan.featured h3 { padding-right: 108px; }
-    .price { font-size: 1.85rem; font-weight: 850; letter-spacing: -.04em; margin: 10px 0 4px; line-height: 1.15; text-align: left; }
-    .price small { font-size: .82rem; color: var(--muted); font-weight: 650; display: inline; }
-    .trial { font-size: .82rem; color: #047857; font-weight: 750; margin: 0 0 8px; }
+    .price {
+      font-size: 1.85rem; font-weight: 800; letter-spacing: -0.02em; margin: 10px 0 4px;
+      line-height: 1.15; text-align: left; font-variant-numeric: tabular-nums;
+    }
+    .price small { font-size: .82rem; color: var(--muted); font-weight: 600; display: inline; font-variant-numeric: tabular-nums; }
+    .trial { font-size: .82rem; color: #047857; font-weight: 700; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
     .plan ul {
       list-style: none; margin: 12px 0 18px; padding: 0; color: var(--muted);
       text-align: left; flex: 1 1 auto;
     }
     .plan li {
       display: flex; gap: 10px; align-items: flex-start; text-align: left;
-      margin: 0 0 11px; line-height: 1.4; overflow-wrap: anywhere;
+      margin: 0 0 11px; line-height: 1.6; font-size: .95rem; overflow-wrap: anywhere;
     }
     .plan li::before {
       content: "✓"; flex: 0 0 1.1em; color: #059669; font-weight: 800; line-height: 1.35;
@@ -208,11 +229,14 @@ export function landingPageHtml() {
     .plan .btn { width: 100%; margin-top: auto; }
     .faq { max-width: 760px; margin: 0 auto; }
     details { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin: 8px 0; min-width: 0; }
-    summary { cursor: pointer; font-weight: 750; overflow-wrap: anywhere; }
-    details p { margin: 10px 0 0; color: var(--muted); }
+    summary { cursor: pointer; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+    details p { margin: 10px 0 0; color: var(--muted); font-size: .98rem; line-height: 1.6; }
+    .tab { font-family: var(--font); }
     .foot {
-      background: var(--deep); color: #dbe7f3; padding: 56px 0 28px;
+      background: var(--deep); color: #e4edf6; padding: 56px 0 28px;
+      font-family: var(--font);
     }
+    .foot .h2 { color: #fff; }
     .foot-grid { display: grid; grid-template-columns: 1.5fr 1.4fr .9fr; gap: 24px; min-width: 0; }
     .foot a { color: #9fd4ff; text-decoration: none; }
     .foot p { min-width: 0; overflow-wrap: anywhere; }
@@ -364,9 +388,9 @@ export function landingPageHtml() {
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="kicker">WhatsApp AI for Indian SMBs · never-down failover</span>
-        <h1>Your WhatsApp assistant that keeps talking when models go silent.</h1>
-        <p class="lede">Knowledge-base replies, Udhaar reminders, and human takeover — with Gemini, Groq, DeepSeek, and Anthropic failing over in seconds. Bring your own keys or use platform credits.</p>
+        <span class="kicker">WhatsApp automation for Indian SMBs · always-on replies</span>
+        <h1>Your WhatsApp assistant that keeps talking — even when one engine stalls.</h1>
+        <p class="lede">Knowledge-base replies, Udhaar reminders, and human takeover — with Automatic Failover Protection so customers never hit a silent gap. Use your own credentials or managed usage.</p>
         <div class="hero-cta">
           <a class="btn btn-wa" href="/register">Start 7-day trial</a>
           <a class="btn btn-ghost" href="/login">Client login</a>
@@ -374,13 +398,13 @@ export function landingPageHtml() {
         </div>
         <div class="trust">
           <span class="pill"><span class="dot"></span> 7 days free trial</span>
-          <span class="pill">BYOK or platform AI</span>
+          <span class="pill">Your credentials or managed usage</span>
           <span class="pill">30m human takeover</span>
         </div>
       </div>
       <div class="stage">
         <div class="phone-wrap">
-          <div class="float-chip">Failover · Groq in 1.8s</div>
+          <div class="float-chip">Backup engine · 1.8s</div>
           <div class="phone" aria-hidden="true">
             <div class="notch"></div>
             <div class="screen">
@@ -388,7 +412,7 @@ export function landingPageHtml() {
               <div class="preview on" data-preview="kb">
                 <div class="bubble in">2BHK near Baner — site visit this Sunday?</div>
                 <div class="bubble out">Namaste! Sunday 12:00 is open. Covered parking included — shall I lock it?</div>
-                <div class="chip chip-ok">AI reply · Gemini → Groq</div>
+                <div class="chip chip-ok">Instant reply · backup engaged</div>
               </div>
               <div class="preview" data-preview="udhaar">
                 <div class="bubble out">Hi Ravi, ₹4,500 is pending (due 15 Dec). Pay when you can — we’ll mark it instantly.</div>
@@ -418,7 +442,7 @@ export function landingPageHtml() {
         <button class="tab active" type="button" data-tab="kb">Knowledge-base AI</button>
         <button class="tab" type="button" data-tab="udhaar">Udhaar reminders</button>
         <button class="tab" type="button" data-tab="human">Human takeover</button>
-        <button class="tab" type="button" data-tab="byok">BYOK + failover</button>
+        <button class="tab" type="button" data-tab="byok">Always-on replies</button>
       </div>
       <div class="split">
         <article class="card" id="featureCopy">
@@ -445,8 +469,8 @@ export function landingPageHtml() {
         <p class="sub">Register now. WhatsApp QR stays pending until an admin activates the number — so inboxes stay controlled.</p>
       </div>
       <div class="steps">
-        <div class="card step"><div class="n">1</div><h3>Create workspace</h3><p class="sub" style="margin:0">Phone + password. Default 1,000 WhatsApp messages / month and platform token credits.</p></div>
-        <div class="card step"><div class="n">2</div><h3>Paste knowledge</h3><p class="sub" style="margin:0">Business description, menus, and BYOK keys per provider. Clear one key without wiping the others.</p></div>
+        <div class="card step"><div class="n">1</div><h3>Create workspace</h3><p class="sub" style="margin:0">Phone + password. Default 1,000 WhatsApp messages / month and managed usage credits.</p></div>
+        <div class="card step"><div class="n">2</div><h3>Paste knowledge</h3><p class="sub" style="margin:0">Business description, menus, and optional credentials. Clear one slot without wiping the others.</p></div>
         <div class="card step"><div class="n">3</div><h3>Scan QR</h3><p class="sub" style="margin:0">One linked WhatsApp per tenant. Admin activates linking so you don’t expose QR by accident.</p></div>
         <div class="card step"><div class="n">4</div><h3>Go live</h3><p class="sub" style="margin:0">AI replies, 30-min takeover, then unlock reminders and outreach when your plan is enabled.</p></div>
       </div>
@@ -455,13 +479,13 @@ export function landingPageHtml() {
 
   <section class="arch" id="engine">
     <div class="arch-inner">
-      <h2 class="h2">The core: a failover chain, not a single API key</h2>
-      <p class="sub">Preferred model first. On 401, 404, 429, 503, timeout, or empty reply — skip and continue. Groq is next after Gemini so Llama picks up within seconds.</p>
+      <h2 class="h2">Always-on replies — Multi-Engine Backup, not a single point of failure</h2>
+      <p class="sub">Automatic Failover Protection keeps every conversation moving. If the primary engine stalls, a healthy backup continues the chat in seconds. Use your own credentials or managed usage.</p>
       <div class="pipe">
-        <div class="node"><strong>Gemini</strong><span>Primary / 3.8 Flash</span><div class="fail">8s cap · then skip</div></div>
-        <div class="node"><strong>Groq · Llama</strong><span>Tenant BYOK or platform</span><div class="fail">Takes over on 503/429</div></div>
-        <div class="node"><strong>DeepSeek</strong><span>Reasoning + chat</span><div class="fail">Next healthy key</div></div>
-        <div class="node"><strong>Anthropic</strong><span>Claude, if configured</span><div class="fail">End of chain</div></div>
+        <div class="node"><strong>Primary Response Engine</strong><span>Answers first from your knowledge base</span><div class="fail">Preferred engine leads</div></div>
+        <div class="node"><strong>Instant Backup Engine</strong><span>Picks up if the primary goes quiet</span><div class="fail">Continues in seconds</div></div>
+        <div class="node"><strong>Smart Load Recovery</strong><span>Busy moments switch to a healthy engine</span><div class="fail">No silent customer wait</div></div>
+        <div class="node"><strong>Always-On Continuity</strong><span>The thread stays professional end to end</span><div class="fail">No downtime gap</div></div>
       </div>
     </div>
   </section>
@@ -498,7 +522,7 @@ export function landingPageHtml() {
   <section class="section" id="pricing" style="padding-top:8px">
     <div class="wrap center">
       <h2 class="h2">Simple INR plans. Features match real workspaces.</h2>
-      <p class="sub">Starter is a 7-day free trial of a real workspace (1 number, 1,000 msgs/month, BYOK). Growth and Business unlock reminders, outreach, and extra capacity — activated on your tenant.</p>
+      <p class="sub">Starter is a 7-day free trial of a real workspace (1 number, 1,000 msgs/month, your credentials or managed usage). Growth and Business unlock reminders, outreach, and extra capacity — activated on your workspace.</p>
       <div class="billing">
         <span>Monthly</span>
         <label class="switch"><input id="billYear" type="checkbox" /><span class="slider"></span></label>
@@ -514,9 +538,9 @@ export function landingPageHtml() {
           <ul>
             <li>1 WhatsApp number (admin-activated QR)</li>
             <li>Knowledge-base AI replies</li>
-            <li>BYOK for Gemini, Groq, DeepSeek, Anthropic</li>
+            <li>Your own credentials or managed usage</li>
             <li>30-minute human takeover</li>
-            <li>1,000 messages / month · platform token credits</li>
+            <li>1,000 messages / month · managed usage credits</li>
           </ul>
           <a class="btn btn-ghost" href="/register">Start 7-day trial</a>
         </article>
@@ -527,10 +551,10 @@ export function landingPageHtml() {
           <div class="price" data-plan="growth">₹999 <small>/ mo</small></div>
           <ul>
             <li>Everything in Starter</li>
-            <li>Unlimited BYOK messages + platform AI fallback</li>
+            <li>Unlimited own-credential messages + managed backup</li>
             <li>Recurring &amp; Udhaar reminders with due dates</li>
             <li>Throttled B2B outreach campaigns</li>
-            <li>Priority Gemini → Groq → DeepSeek failover</li>
+            <li>Priority Automatic Failover Protection</li>
             <li>Owner lead alerts</li>
           </ul>
           <a class="btn btn-wa" href="/register">Choose Growth</a>
@@ -541,10 +565,10 @@ export function landingPageHtml() {
           <div class="price" data-plan="business">₹2,499 <small>/ mo</small></div>
           <ul>
             <li>Multiple workspaces / WhatsApp sessions</li>
-            <li>Full multi-provider fallback chain</li>
+            <li>Full Multi-Engine Backup across every chat</li>
             <li>Custom webhook &amp; CRM-style lead export</li>
             <li>Dedicated onboarding &amp; priority support</li>
-            <li>Higher message &amp; token quotas</li>
+            <li>Higher message &amp; usage credits</li>
           </ul>
           <a class="btn btn-dark" href="/register">Talk to us · register</a>
         </article>
@@ -563,8 +587,8 @@ export function landingPageHtml() {
           <p>wbot is built for 1:1 business chat: typing delays, throttled outreach batches, and a human-takeover pause so the bot does not talk over you. We do not blast unrestricted spam. Outreach is admin-gated and rate-limited. Ban risk always depends on how you message — we keep the product on the safe side of Meta’s business-use patterns.</p>
         </details>
         <details>
-          <summary>How do BYOK keys work?</summary>
-          <p>On Setup / AI you paste a key per provider. Clearing Groq does not wipe Gemini. If you use your own key, those tokens are billed by Google/Groq/DeepSeek/Anthropic with zero markup. No key? Platform credits apply, subject to your token quota.</p>
+          <summary>Can we use our own credentials or managed usage?</summary>
+          <p>On Setup you can save your own reply-engine credentials, or run on managed usage. Clearing one slot does not wipe the others. Own-credential usage is billed by your provider with no markup from us. No credentials? Managed credits apply, subject to your workspace quota.</p>
         </details>
         <details>
           <summary>What is 30-minute human takeover?</summary>
@@ -576,7 +600,7 @@ export function landingPageHtml() {
         </details>
         <details>
           <summary>What does the 7-day free trial include?</summary>
-          <p>Starter is a 7-day free trial of a real workspace: knowledge-base AI, BYOK, 30-minute human takeover, one WhatsApp number, and default quotas. After 7 days, Growth or Business unlocks reminders, outreach, and extra capacity. See Terms for subscription details.</p>
+          <p>Starter is a 7-day free trial of a real workspace: knowledge-base replies, your credentials or managed usage, 30-minute human takeover, one WhatsApp number, and default quotas. After 7 days, Growth or Business unlocks reminders, outreach, and extra capacity. See Terms for subscription details.</p>
         </details>
         <details>
           <summary>How long to go live?</summary>
@@ -591,7 +615,7 @@ export function landingPageHtml() {
       <div class="foot-grid">
         <div class="foot-cta">
           <h2 class="h2" style="color:#fff">Stop losing WhatsApp conversations to silent models.</h2>
-          <p class="sub">Create a workspace, connect one number, and let failover + human takeover keep the thread professional.</p>
+          <p class="sub">Create a workspace, connect one number, and let always-on replies plus human takeover keep the thread professional.</p>
           <div class="hero-cta">
             <a class="btn btn-wa foot-trial" href="/register">Start 7-day trial</a>
             <a class="btn btn-ghost foot-login" href="/login" style="background:#182433;color:#fff;border-color:#243044">Login</a>
@@ -655,11 +679,11 @@ export function landingPageHtml() {
           html: '<div class="bubble out">Calling you in 2 minutes.</div><div class="chip chip-warn">Paused 30m · Manual reply</div>'
         },
         byok: {
-          title: 'BYOK or platform credits',
-          body: 'Store a key per provider. Failover uses Groq after Gemini so a 429/503 never leaves the customer hanging.',
-          stat: 'Never-down chain',
-          vis: 'Automatic fallback',
-          html: '<div class="bubble out">Sunday 12:00 reserved.</div><div class="chip chip-ok">Gemini timed out · Groq replied</div>'
+          title: 'Always-on replies, your way',
+          body: 'Use your own credentials or managed usage. Automatic Failover Protection switches to a healthy backup engine so a stall never leaves the customer hanging.',
+          stat: 'Multi-Engine Backup',
+          vis: 'Automatic Failover Protection',
+          html: '<div class="bubble out">Sunday 12:00 reserved.</div><div class="chip chip-ok">Primary stalled · backup replied</div>'
         }
       };
       var tabs = document.querySelectorAll('.tab');
@@ -727,19 +751,22 @@ function legalShell(title, inner) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${title} — wbot · GS AI Solutions</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
   <style>
     ${SLIM_SCROLLBAR_CSS}
-    :root { --bg:#f3f6fb; --ink:#0b1220; --muted:#5c6b7c; --line:#d8e0ea; --wa:#25d366; --deep:#090d16; }
+    :root { --bg:#f3f6fb; --ink:#0b1220; --muted:#3d4d5c; --line:#d8e0ea; --wa:#25d366; --deep:#090d16; --font:"Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, sans-serif; }
     * { box-sizing: border-box; }
     html, body { margin: 0; max-width: 100%; overflow-x: hidden; }
-    body { font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+    body { font-family: var(--font); font-size: 16px; background: var(--bg); color: var(--ink); line-height: 1.6; -webkit-font-smoothing: antialiased; }
     .nav { background: #fff; border-bottom: 1px solid var(--line); }
     .wrap { width: min(800px, calc(100% - 32px)); margin: 0 auto; padding: 16px 0; min-width: 0; }
-    .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; text-decoration: none; color: var(--ink); }
+    .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; letter-spacing: -0.02em; text-decoration: none; color: var(--ink); }
     article { background: #fff; border: 1px solid var(--line); border-radius: 22px; padding: 28px 24px; margin: 24px 0 48px; min-width: 0; }
-    h1 { font-size: 1.7rem; letter-spacing: -.03em; margin: 0 0 8px; }
-    h2 { font-size: 1.05rem; margin: 22px 0 8px; }
-    p, li { color: var(--muted); overflow-wrap: anywhere; }
+    h1 { font-size: 1.7rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 8px; }
+    h2 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin: 22px 0 8px; color: var(--ink); }
+    p, li { color: var(--muted); overflow-wrap: anywhere; line-height: 1.6; }
     ul { padding-left: 18px; }
     .meta { color: #7a8794; font-size: .85rem; margin: 0 0 18px; }
     footer { color: #7d8fa3; font-size: .82rem; padding-bottom: 28px; }
@@ -760,17 +787,17 @@ export function privacyPageHtml() {
     'Privacy Policy',
     `<h1>Privacy Policy</h1>
     <p class="meta">Last updated: 8 December 2026 · wbot is operated by GS AI Solutions.</p>
-    <p>This policy explains how we handle account data, WhatsApp messages processed by wbot, and Bring-Your-Own-Key (BYOK) credentials.</p>
+    <p>This policy explains how we handle account data, WhatsApp messages processed by wbot, and optional reply-engine credentials you choose to store.</p>
     <h2>What we collect</h2>
-    <p>We store the information you provide to run the workspace: business name, phone, optional email, knowledge-base text, reminder records, lead logs, and usage counters (messages and platform tokens). WhatsApp content is processed to generate replies, reminders, and outreach that you configure.</p>
-    <h2>BYOK API keys</h2>
-    <p>If you paste provider keys (Gemini, Groq, DeepSeek, Anthropic), they are stored encrypted for your tenant and used only to call those providers on your behalf. We do not sell keys. Clearing a key slot removes that provider’s tenant key without exposing the raw secret in the dashboard. Platform-managed keys stay on the server and are never shown to other tenants.</p>
+    <p>We store the information you provide to run the workspace: business name, phone, optional email, knowledge-base text, reminder records, lead logs, and usage counters (messages and managed credits). WhatsApp content is processed to generate replies, reminders, and outreach that you configure.</p>
+    <h2>Your own credentials</h2>
+    <p>If you save your own reply-engine credentials, they are stored encrypted for your workspace and used only to generate replies on your behalf. We do not sell credentials. Clearing a slot removes that engine’s workspace credential without exposing the secret in the dashboard. Platform-managed credentials stay on the server and are never shown to other workspaces.</p>
     <h2>WhatsApp messaging</h2>
     <p>You control what is sent from the linked number. Human takeover pauses AI auto-replies for 30 minutes when you message from the phone or WhatsApp Web. You remain responsible for complying with WhatsApp/Meta policies and applicable law for every outbound message, including reminders and bulk outreach.</p>
     <h2>Retention</h2>
     <p>Workspace data is kept while the tenant account is active so chats, reminders, and quotas continue to work. You may request deletion of a tenant; we then remove or anonymise stored keys, knowledge, and logs except records we must keep for security, billing disputes, or law. Server logs may retain limited operational metadata for a short period.</p>
     <h2>Sharing</h2>
-    <p>We share data with infrastructure providers (hosting, database, Evolution/WhatsApp connectivity, and the AI providers you or the platform select) solely to operate wbot. We do not sell personal data.</p>
+    <p>We share data with infrastructure providers (hosting, database, WhatsApp connectivity, and the reply engines you or the platform select) solely to operate wbot. We do not sell personal data.</p>
     <h2>Contact</h2>
     <p>Questions: use your workspace dashboard or the operator contact on GS AI Solutions. The public site is provided at the wbot domain you were given.</p>`
   );
@@ -783,17 +810,17 @@ export function termsPageHtml() {
     <p class="meta">Last updated: 8 December 2026 · wbot by GS AI Solutions.</p>
     <p>By creating a workspace or using wbot you agree to these terms.</p>
     <h2>The service</h2>
-    <p>wbot is software that helps a business reply on WhatsApp using a knowledge base, optional BYOK or platform AI, reminders, and gated outreach. One WhatsApp number is linked per Starter workspace unless a Business plan enables additional sessions. WhatsApp QR linking may wait for administrator activation.</p>
+    <p>wbot is software that helps a business reply on WhatsApp using a knowledge base, optional own credentials or managed usage, reminders, and gated outreach. One WhatsApp number is linked per Starter workspace unless a Business plan enables additional sessions. WhatsApp QR linking may wait for administrator activation.</p>
     <h2>7-day free trial</h2>
-    <p>Starter is a 7-day free trial of a live workspace (knowledge-base replies, BYOK, 30-minute human takeover, default message and token quotas). The trial is for evaluation. After 7 days, continued use of paid features (including Growth reminders/outreach or Business multi-session capacity) requires an active paid plan. GS AI Solutions may pause WhatsApp, reminders, or platform AI credits if the trial or subscription lapses. BYOK usage during the trial is billed by the AI vendor, not by us.</p>
+    <p>Starter is a 7-day free trial of a live workspace (knowledge-base replies, your credentials or managed usage, 30-minute human takeover, default message and usage quotas). The trial is for evaluation. After 7 days, continued use of paid features (including Growth reminders/outreach or Business multi-session capacity) requires an active paid plan. GS AI Solutions may pause WhatsApp, reminders, or managed credits if the trial or subscription lapses. Own-credential usage during the trial is billed by your provider, not by us.</p>
     <h2>Subscriptions</h2>
-    <p>Growth and Business fees are shown in INR on the pricing page (monthly or yearly). Feature flags on the tenant (reminders, bulk outreach, extra quotas) match the plan we activate. Quotas (for example 1,000 messages / month and platform token credits on Starter) are enforced in product. Unused quotas do not automatically roll over unless we say so in writing.</p>
+    <p>Growth and Business fees are shown in INR on the pricing page (monthly or yearly). Feature flags on the workspace (reminders, bulk outreach, extra quotas) match the plan we activate. Quotas (for example 1,000 messages / month and managed usage credits on Starter) are enforced in product. Unused quotas do not automatically roll over unless we say so in writing.</p>
     <h2>WhatsApp responsibility</h2>
     <p>You must not use wbot to spam, scrape, or violate WhatsApp, Meta, or telecom rules. Outreach is throttled and admin-gated; you still choose recipients and copy. Bans, blocks, or number quality issues arising from your messaging are your responsibility. We may suspend workspaces that harm the platform or other tenants.</p>
-    <h2>AI output and keys</h2>
-    <p>Model replies can be wrong. You are responsible for reviewing high-stakes messages. If you supply API keys, you must have the right to use them; provider outages, rate limits, and failover behaviour are described in the product but not guaranteed as 100% uptime.</p>
+    <h2>Automated replies and credentials</h2>
+    <p>Automated replies can be wrong. You are responsible for reviewing high-stakes messages. If you supply your own credentials, you must have the right to use them; provider outages and Automatic Failover Protection are described in the product but not guaranteed as 100% uptime.</p>
     <h2>Limitation</h2>
-    <p>To the extent allowed by law, GS AI Solutions is not liable for lost profits, WhatsApp bans, or third-party API charges. The service is provided as available. These terms are governed by the laws of India unless a mandatory local rule applies.</p>
+    <p>To the extent allowed by law, GS AI Solutions is not liable for lost profits, WhatsApp bans, or third-party usage charges. The service is provided as available. These terms are governed by the laws of India unless a mandatory local rule applies.</p>
     <h2>Changes</h2>
     <p>We may update these terms; the date above will change. Continued use after an update constitutes acceptance. For privacy details see the <a href="/privacy">Privacy Policy</a>.</p>`
   );

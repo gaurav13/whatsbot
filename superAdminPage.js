@@ -134,6 +134,13 @@ export function superAdminDashboardHtml() {
       <p class="sub">Add-on tools for this workspace. They stay off until you enable them.</p>
       <div class="feat-row">
         <div>
+          <strong>Setup / AI</strong>
+          <div class="email">Business profile, knowledge base, and reply-engine credentials on the client dashboard.</div>
+        </div>
+        <button type="button" id="featSetupBtn" class="feat-enable">Enable Setup / AI</button>
+      </div>
+      <div class="feat-row">
+        <div>
           <strong>Bulk Sender</strong>
           <div class="email">CSV, saved chats, and campaign sending on the client dashboard.</div>
         </div>
@@ -155,6 +162,13 @@ export function superAdminDashboardHtml() {
       </div>
       <div class="feat-row">
         <div>
+          <strong>Leads &amp; Logs</strong>
+          <div class="email">Captured WhatsApp leads and the export table on the client dashboard.</div>
+        </div>
+        <button type="button" id="featLeadsBtn" class="feat-enable">Enable Leads &amp; Logs</button>
+      </div>
+      <div class="feat-row">
+        <div>
           <strong>Monthly / Udhaar Reminders</strong>
           <div class="email">Payment reminders and paid/pending tracking. Dashboard tab comes in a later step.</div>
         </div>
@@ -171,9 +185,11 @@ export function superAdminDashboardHtml() {
     let featuresId = null;
 
     function featureCount(t) {
-      return (t.bulk_enabled === true ? 1 : 0) +
+      return (t.setup_ai_enabled === true ? 1 : 0) +
+        (t.bulk_enabled === true ? 1 : 0) +
         (t.whatsapp_fetch_enabled === true ? 1 : 0) +
-        (t.bot_mute_enabled !== false ? 1 : 0) +
+        (t.bot_mute_enabled === true ? 1 : 0) +
+        (t.leads_enabled === true ? 1 : 0) +
         (t.reminders_enabled === true ? 1 : 0);
     }
 
@@ -190,9 +206,15 @@ export function superAdminDashboardHtml() {
       bulkBtn.className = t.bulk_enabled ? 'feat-disable' : 'feat-enable';
       fetchBtn.textContent = t.whatsapp_fetch_enabled ? 'Disable WhatsApp Numbers Box' : 'Enable WhatsApp Numbers Box';
       fetchBtn.className = t.whatsapp_fetch_enabled ? 'feat-disable' : 'feat-enable';
+      const setupBtn = document.getElementById('featSetupBtn');
+      setupBtn.textContent = t.setup_ai_enabled ? 'Disable Setup / AI' : 'Enable Setup / AI';
+      setupBtn.className = t.setup_ai_enabled ? 'feat-disable' : 'feat-enable';
       const muteBtn = document.getElementById('featMuteBtn');
-      muteBtn.textContent = t.bot_mute_enabled !== false ? 'Disable Bot Off Numbers' : 'Enable Bot Off Numbers';
-      muteBtn.className = t.bot_mute_enabled !== false ? 'feat-disable' : 'feat-enable';
+      muteBtn.textContent = t.bot_mute_enabled ? 'Disable Bot Off Numbers' : 'Enable Bot Off Numbers';
+      muteBtn.className = t.bot_mute_enabled ? 'feat-disable' : 'feat-enable';
+      const leadsBtn = document.getElementById('featLeadsBtn');
+      leadsBtn.textContent = t.leads_enabled ? 'Disable Leads & Logs' : 'Enable Leads & Logs';
+      leadsBtn.className = t.leads_enabled ? 'feat-disable' : 'feat-enable';
       const remBtn = document.getElementById('featRemindersBtn');
       remBtn.textContent = t.reminders_enabled ? 'Disable Reminders' : 'Enable Reminders';
       remBtn.className = t.reminders_enabled ? 'feat-disable' : 'feat-enable';
@@ -408,20 +430,25 @@ export function superAdminDashboardHtml() {
       if (!featuresId) return;
       const t = tenantById(featuresId);
       if (!t) return;
-      const enabling = kind === 'bulk'
-        ? !t.bulk_enabled
-        : kind === 'mute'
-          ? t.bot_mute_enabled === false
-          : kind === 'reminders'
-            ? !t.reminders_enabled
-            : !t.whatsapp_fetch_enabled;
-      const path = kind === 'bulk'
-        ? '/bulk-access'
-        : kind === 'mute'
-          ? '/bot-mute-access'
-          : kind === 'reminders'
-            ? '/reminders-access'
-            : '/whatsapp-fetch-access';
+      const flags = {
+        setup: t.setup_ai_enabled,
+        bulk: t.bulk_enabled,
+        fetch: t.whatsapp_fetch_enabled,
+        mute: t.bot_mute_enabled,
+        leads: t.leads_enabled,
+        reminders: t.reminders_enabled
+      };
+      const paths = {
+        setup: '/setup-ai-access',
+        bulk: '/bulk-access',
+        fetch: '/whatsapp-fetch-access',
+        mute: '/bot-mute-access',
+        leads: '/leads-access',
+        reminders: '/reminders-access'
+      };
+      const enabling = !flags[kind];
+      const path = paths[kind];
+      if (!path) return;
       msg.textContent = 'Saving…';
       try {
         const res = await fetch('/api/admin/tenants/' + featuresId + path, {
@@ -438,9 +465,11 @@ export function superAdminDashboardHtml() {
       }
     }
 
+    document.getElementById('featSetupBtn').onclick = () => toggleFeature('setup');
     document.getElementById('featBulkBtn').onclick = () => toggleFeature('bulk');
     document.getElementById('featFetchBtn').onclick = () => toggleFeature('fetch');
     document.getElementById('featMuteBtn').onclick = () => toggleFeature('mute');
+    document.getElementById('featLeadsBtn').onclick = () => toggleFeature('leads');
     document.getElementById('featRemindersBtn').onclick = () => toggleFeature('reminders');
     document.getElementById('featuresCloseBtn').onclick = closeFeatures;
     document.getElementById('featuresModal').onclick = (e) => {

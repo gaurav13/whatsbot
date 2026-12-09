@@ -176,8 +176,6 @@ export function tenantRegisterPage(errorMessage = '') {
               `<option value="${escapeHtml(c.id)}"${c.id === 'general' ? ' selected' : ''}>${escapeHtml(c.label)}</option>`
           ).join('')}
         </select>
-        <label>Gemini API key (optional — leave blank to use platform quota)</label>
-        <input name="gemini_api_key" placeholder="AIza..." />
         <div class="row"><button type="submit">Create account</button></div>
       </form>
       <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · Already registered? <a href="/login">Sign in</a></p>
@@ -202,15 +200,15 @@ export function tenantDashboardPage() {
         <p class="meta" id="summaryQuota" style="margin:6px 0 0;max-width:420px;text-align:right"></p>
       </div>
       <nav class="tabs" id="dashTabs">
-        <button type="button" data-tab="setup" class="active">Setup / AI</button>
-        <button type="button" data-tab="whatsapp">WhatsApp</button>
+        <button type="button" data-tab="whatsapp" id="tabWhatsapp" class="active">WhatsApp</button>
+        <button type="button" data-tab="setup" id="tabSetup" hidden>Setup / AI</button>
         <button type="button" data-tab="bulk" id="tabBulk" hidden>Bulk Messaging</button>
-        <button type="button" data-tab="mute" id="tabMute">Bot Off Numbers</button>
+        <button type="button" data-tab="mute" id="tabMute" hidden>Bot Off Numbers</button>
         <button type="button" data-tab="reminders" id="tabReminders" hidden>Reminders &amp; Udhaar</button>
-        <button type="button" data-tab="leads">Leads &amp; Logs</button>
+        <button type="button" data-tab="leads" id="tabLeads" hidden>Leads &amp; Logs</button>
       </nav>
 
-      <div class="tab-panel" id="panel-setup">
+      <div class="tab-panel" id="panel-setup" hidden>
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Business &amp; API keys</h2>
         <label>Business name</label><input id="businessName" />
@@ -311,7 +309,7 @@ export function tenantDashboardPage() {
       </div>
       </div>
 
-      <div class="tab-panel" id="panel-whatsapp" hidden>
+      <div class="tab-panel" id="panel-whatsapp">
       <div class="card">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Link WhatsApp</h2>
         <div class="banner warn" id="waPendingBanner" hidden>Your WhatsApp QR / connection is pending admin activation. You can use the dashboard, but scanning a QR is blocked until an administrator activates this workspace.</div>
@@ -584,13 +582,18 @@ export function tenantDashboardPage() {
       </div>
     </div>
     <script>
-      let currentDashTab = 'setup';
+      let currentDashTab = 'whatsapp';
+      function fallbackDashTab() {
+        return 'whatsapp';
+      }
       function showDashTab(id) {
         const allowed = ['setup', 'whatsapp', 'bulk', 'mute', 'reminders', 'leads'];
-        let tab = allowed.includes(id) ? id : 'setup';
-        if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = 'setup';
-        if (tab === 'mute' && document.getElementById('tabMute')?.hidden) tab = 'setup';
-        if (tab === 'reminders' && document.getElementById('tabReminders')?.hidden) tab = 'setup';
+        let tab = allowed.includes(id) ? id : fallbackDashTab();
+        if (tab === 'setup' && document.getElementById('tabSetup')?.hidden) tab = fallbackDashTab();
+        if (tab === 'bulk' && document.getElementById('tabBulk')?.hidden) tab = fallbackDashTab();
+        if (tab === 'mute' && document.getElementById('tabMute')?.hidden) tab = fallbackDashTab();
+        if (tab === 'reminders' && document.getElementById('tabReminders')?.hidden) tab = fallbackDashTab();
+        if (tab === 'leads' && document.getElementById('tabLeads')?.hidden) tab = fallbackDashTab();
         currentDashTab = tab;
         document.querySelectorAll('.tab-panel').forEach((panel) => {
           panel.hidden = panel.id !== 'panel-' + tab;
@@ -746,8 +749,21 @@ export function tenantDashboardPage() {
           : 'No file uploaded yet';
         document.getElementById('alertPhone').value = t.alert_phone || '';
         fillQuickReplies(t.quick_replies, t.business_category);
+        const asAdmin = Boolean(data.impersonating || data.viewing_as_admin);
         const tabBulk = document.getElementById('tabBulk');
         const waNumbersCard = document.getElementById('bulkWaNumbersCard');
+        const tabSetup = document.getElementById('tabSetup');
+        const setupOn = asAdmin || t.setup_ai_enabled === true;
+        tabSetup.hidden = !setupOn;
+        if (!setupOn && currentDashTab === 'setup') showDashTab('whatsapp');
+        const tabLeads = document.getElementById('tabLeads');
+        const leadsOn = asAdmin || t.leads_enabled === true;
+        tabLeads.hidden = !leadsOn;
+        if (leadsOn) {
+          loadLeads();
+        } else if (currentDashTab === 'leads') {
+          showDashTab('whatsapp');
+        }
         tabBulk.hidden = t.bulk_enabled !== true;
         if (t.bulk_enabled === true) {
           setupBulkUi();
@@ -765,14 +781,15 @@ export function tenantDashboardPage() {
           const waTab = document.getElementById('bulkSrcWaTab');
           if (waTab) waTab.hidden = true;
           waNumbersCard.hidden = true;
-          if (currentDashTab === 'bulk') showDashTab('setup');
+          if (currentDashTab === 'bulk') showDashTab('whatsapp');
         }
         const tabMute = document.getElementById('tabMute');
         const muteWaCard = document.getElementById('muteWaNumbersCard');
-        tabMute.hidden = t.bot_mute_enabled === false;
-        if (t.bot_mute_enabled === false) {
+        const muteOn = asAdmin || t.bot_mute_enabled === true;
+        tabMute.hidden = !muteOn;
+        if (!muteOn) {
           muteWaCard.hidden = true;
-          if (currentDashTab === 'mute') showDashTab('setup');
+          if (currentDashTab === 'mute') showDashTab('whatsapp');
         } else {
           muteWaCard.hidden = false;
           loadMuted();
@@ -784,10 +801,10 @@ export function tenantDashboardPage() {
         if (t.reminders_enabled === true) {
           loadReminders();
         } else if (currentDashTab === 'reminders') {
-          showDashTab('setup');
+          showDashTab('whatsapp');
         }
         const hashTab = (location.hash || '').replace(/^#/, '');
-        showDashTab(hashTab || currentDashTab || 'setup');
+        showDashTab(hashTab || currentDashTab || 'whatsapp');
       }
 
       const QR_MAX = 20;
@@ -1051,6 +1068,7 @@ export function tenantDashboardPage() {
       }
 
       async function loadLeads() {
+        if (document.getElementById('tabLeads')?.hidden) return;
         const body = document.getElementById('leadsBody');
         try {
           const res = await fetch('/api/tenant/leads');
@@ -1339,7 +1357,7 @@ export function tenantDashboardPage() {
           const data = await res.json();
           if (res.status === 403) {
             document.getElementById('tabBulk').hidden = true;
-            if (currentDashTab === 'bulk') showDashTab('setup');
+            if (currentDashTab === 'bulk') showDashTab('whatsapp');
             return;
           }
           if (!res.ok) throw new Error(data.error || 'Could not load contacts');
@@ -1683,7 +1701,7 @@ export function tenantDashboardPage() {
           if (res.status === 403) {
             document.getElementById('tabMute').hidden = true;
             document.getElementById('muteWaNumbersCard').hidden = true;
-            if (currentDashTab === 'mute') showDashTab('setup');
+            if (currentDashTab === 'mute') showDashTab('whatsapp');
             return;
           }
           if (!res.ok) throw new Error(data.error || 'Could not load Bot Off Numbers');
@@ -1867,7 +1885,7 @@ export function tenantDashboardPage() {
         document.getElementById('remModal').hidden = true;
         document.getElementById('remPayModal').hidden = true;
         document.getElementById('remHistModal').hidden = true;
-        if (currentDashTab === 'reminders') showDashTab('setup');
+        if (currentDashTab === 'reminders') showDashTab('whatsapp');
       }
 
       function renderReminders(data) {
@@ -2242,7 +2260,6 @@ export function tenantDashboardPage() {
 
       loadMe();
       loadWelcomePreview();
-      loadLeads();
       pollQr();
       setInterval(pollQr, 2500);
       setInterval(loadLeads, 15000);

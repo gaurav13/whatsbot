@@ -47,9 +47,13 @@ import {
   setTenantWhatsappFetchEnabled,
   setTenantBotMuteEnabled,
   setTenantRemindersEnabled,
+  setTenantSetupAiEnabled,
+  setTenantLeadsEnabled,
   isBulkEnabled,
   isBotMuteEnabled,
   isRemindersEnabled,
+  isSetupAiEnabled,
+  isLeadsEnabled,
   createReminderAccount,
   listReminderAccounts,
   getReminderAccount,
@@ -434,6 +438,10 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     return res.redirect('/login');
   }
 
+  function isAdminViewingTenant(req) {
+    return Boolean(req.session?.authenticated && req.session?.impersonating && req.session?.tenantId);
+  }
+
   // Public health check (no auth) — use this to verify Nginx -> Node
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -456,7 +464,6 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       businessName: body.business_name || body.businessName,
       businessCategory: body.business_category || body.businessCategory,
       businessType: body.business_type,
-      geminiApiKey: body.gemini_api_key,
     };
   }
 
@@ -542,17 +549,18 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   app.get('/api/tenant/me', requireTenant, async (req, res) => {
     const row = await getTenantById(req.session.tenantId);
     const tenant = await getPublicTenantById(req.session.tenantId);
-    const impersonating = Boolean(req.session.authenticated && req.session.impersonating);
+    const impersonating = isAdminViewingTenant(req);
     res.json({
       ok: true,
       tenant,
       effective_ai: describeTenantAi(row),
       impersonating,
+      viewing_as_admin: impersonating,
       adminUsername: impersonating ? req.session.username || 'admin' : null,
     });
   });
 
-  app.get('/api/tenant/preview', requireTenant, async (req, res) => {
+  app.get('/api/tenant/preview', requireTenant, requireSetupAi, async (req, res) => {
     try {
       const tenant = await getTenantById(req.session.tenantId);
       if (!tenant) return res.status(404).json({ ok: false, error: 'Tenant not found' });
@@ -563,7 +571,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.post('/api/tenant/preview-chat', requireTenant, async (req, res) => {
+  app.post('/api/tenant/preview-chat', requireTenant, requireSetupAi, async (req, res) => {
     try {
       const question = String(req.body?.question || '').trim();
       if (!question) return res.status(400).json({ ok: false, error: 'Enter a question' });
@@ -577,7 +585,39 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.post('/api/tenant/settings', requireTenant, async (req, res) => {
+  async function requireSetupAi(req, res, next) {
+    try {
+      if (isAdminViewingTenant(req)) return next();
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!isSetupAiEnabled(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Setup / AI is not enabled for this workspace.',
+        });
+      }
+      next();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  }
+
+  async function requireLeads(req, res, next) {
+    try {
+      if (isAdminViewingTenant(req)) return next();
+      const tenant = await getTenantById(req.session.tenantId);
+      if (!isLeadsEnabled(tenant)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Leads & Logs is not enabled for this workspace.',
+        });
+      }
+      next();
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  }
+
+  app.post('/api/tenant/settings', requireTenant, requireSetupAi, async (req, res) => {
     try {
       const tenant = await updateTenantSettings(req.session.tenantId, req.body || {});
       res.json({ ok: true, tenant });
@@ -597,7 +637,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     });
   });
 
-  app.post('/api/tenant/quick-replies', requireTenant, async (req, res) => {
+  app.post('/api/tenant/quick-replies', requireTenant, requireSetupAi, async (req, res) => {
     try {
       const tenant = await getTenantById(req.session.tenantId);
       if (!tenant) return res.status(404).json({ ok: false, error: 'Tenant not found' });
@@ -615,6 +655,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
   app.post(
     '/api/tenant/knowledge',
     requireTenant,
+    requireSetupAi,
     upload.single('knowledge_file'),
     async (req, res) => {
       try {
@@ -736,7 +777,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.get('/api/tenant/leads', requireTenant, async (req, res) => {
+  app.get('/api/tenant/leads', requireTenant, requireLeads, async (req, res) => {
     try {
       const leads = await listTenantLeads(req.session.tenantId);
       res.json({ ok: true, leads });
@@ -747,6 +788,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   async function requireBotMute(req, res, next) {
     try {
+      if (isAdminViewingTenant(req)) return next();
       const tenant = await getTenantById(req.session.tenantId);
       if (!isBotMuteEnabled(tenant)) {
         return res.status(403).json({
@@ -1218,7 +1260,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     });
   });
 
-  app.get('/api/tenant/leads/export', requireTenant, async (req, res) => {
+  app.get('/api/tenant/leads/export', requireTenant, requireLeads, async (req, res) => {
     try {
       const leads = await listTenantLeads(req.session.tenantId, { limit: 2000 });
       const csv = leadsToCsv(leads);
@@ -1484,6 +1526,26 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     try {
       const enabled = req.body?.enabled !== false && req.body?.reminders_enabled !== false;
       const tenant = await setTenantRemindersEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/setup-ai-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.setup_ai_enabled !== false;
+      const tenant = await setTenantSetupAiEnabled(req.params.id, enabled);
+      res.json({ ok: true, tenant });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/admin/tenants/:id/leads-access', async (req, res) => {
+    try {
+      const enabled = req.body?.enabled !== false && req.body?.leads_enabled !== false;
+      const tenant = await setTenantLeadsEnabled(req.params.id, enabled);
       res.json({ ok: true, tenant });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message || String(err) });
