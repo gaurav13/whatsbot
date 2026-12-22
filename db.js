@@ -19,6 +19,7 @@ import {
   resolveCountry,
   tenantPhoneContext,
   normalizePhoneForCountry,
+  normalizeStoredPhone,
   phoneVariantsForCountry,
 } from './countries.js';
 import { normalizeQuickReplies } from './quickReplies.js';
@@ -336,6 +337,14 @@ async function initDatabaseOnce() {
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN country SET NOT NULL`);
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN dial_code SET NOT NULL`);
   await ddlQuery(pool, `ALTER TABLE tenants ALTER COLUMN timezone SET NOT NULL`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS warm_daily_limit INTEGER NOT NULL DEFAULT 45;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cold_daily_limit INTEGER NOT NULL DEFAULT 10;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS warm_sent_today INTEGER NOT NULL DEFAULT 0;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cold_sent_today INTEGER NOT NULL DEFAULT 0;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_counter_date TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_window_start_hour INTEGER NOT NULL DEFAULT 10;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_window_end_hour INTEGER NOT NULL DEFAULT 18;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_cooldown_days INTEGER NOT NULL DEFAULT 7;`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
   await ddlQuery(pool, `
     UPDATE tenants
@@ -618,7 +627,28 @@ async function initDatabaseOnce() {
     CREATE INDEX IF NOT EXISTS bulk_campaign_recipients_campaign_idx
     ON bulk_campaign_recipients (campaign_id, id);
   `);
-  await markInterruptedBulkCampaigns();
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS template TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS next_run_at TIMESTAMPTZ;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS pause_reason TEXT;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS warm_total INTEGER NOT NULL DEFAULT 0;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS cold_total INTEGER NOT NULL DEFAULT 0;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS skipped INTEGER NOT NULL DEFAULT 0;`);
+  await ddlQuery(pool, `
+    CREATE INDEX IF NOT EXISTS bulk_campaigns_status_idx
+    ON bulk_campaigns (status, next_run_at);
+  `);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaign_recipients ADD COLUMN IF NOT EXISTS bucket TEXT NOT NULL DEFAULT 'cold';`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaign_recipients ADD COLUMN IF NOT EXISTS position INTEGER;`);
+  await ddlQuery(pool, `ALTER TABLE bulk_campaign_recipients ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;`);
+  await ddlQuery(pool, `
+    CREATE INDEX IF NOT EXISTS bulk_campaign_recipients_queue_idx
+    ON bulk_campaign_recipients (campaign_id, status, bucket, position);
+  `);
+  await ddlQuery(pool, `
+    CREATE INDEX IF NOT EXISTS bulk_campaign_recipients_tenant_phone_idx
+    ON bulk_campaign_recipients (tenant_id, phone, status);
+  `);
 
   await ddlQuery(pool, `
     CREATE INDEX IF NOT EXISTS token_usage_tenant_idx
@@ -1142,6 +1172,7 @@ function publicTenant(row) {
     country: row.country || 'IN',
     dial_code: row.dial_code || '+91',
     timezone: row.timezone || 'Asia/Kolkata',
+    ...bulkSettingsFromRow(row),
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
     linked_whatsapp: row.linked_whatsapp || null,
@@ -1605,6 +1636,7 @@ export async function listTenantsAdmin() {
       country: row.country || 'IN',
       dial_code: row.dial_code || '+91',
       timezone: row.timezone || 'Asia/Kolkata',
+      ...bulkSettingsFromRow(row),
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
       linked_whatsapp: row.linked_whatsapp || null,
@@ -1641,6 +1673,28 @@ function parseTimestamp(value) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) throw new Error('Invalid date');
   return date.toISOString();
+}
+
+export const BULK_WARM_DAILY_MAX = 50;
+export const BULK_COLD_DAILY_MAX = 20;
+
+function clampInt(value, min, max, fallback) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function bulkSettingsFromRow(row = {}) {
+  const start = clampInt(row?.bulk_window_start_hour, 0, 23, 10);
+  let end = clampInt(row?.bulk_window_end_hour, 1, 24, 18);
+  if (end <= start) end = Math.min(24, start + 1);
+  return {
+    warm_daily_limit: clampInt(row?.warm_daily_limit, 0, BULK_WARM_DAILY_MAX, 45),
+    cold_daily_limit: clampInt(row?.cold_daily_limit, 0, BULK_COLD_DAILY_MAX, 10),
+    bulk_window_start_hour: start,
+    bulk_window_end_hour: end,
+    bulk_cooldown_days: clampInt(row?.bulk_cooldown_days, 0, 365, 7),
+  };
 }
 
 export function isTenantPlanActive(tenant) {
@@ -1765,6 +1819,15 @@ export async function adminUpdateTenant(id, patch = {}) {
         ? countryResolved.timezone
         : current.timezone || countryResolved.timezone;
 
+  const bulkCurrent = bulkSettingsFromRow(current);
+  const bulkNext = bulkSettingsFromRow({
+    warm_daily_limit: patch.warm_daily_limit ?? bulkCurrent.warm_daily_limit,
+    cold_daily_limit: patch.cold_daily_limit ?? bulkCurrent.cold_daily_limit,
+    bulk_window_start_hour: patch.bulk_window_start_hour ?? bulkCurrent.bulk_window_start_hour,
+    bulk_window_end_hour: patch.bulk_window_end_hour ?? bulkCurrent.bulk_window_end_hour,
+    bulk_cooldown_days: patch.bulk_cooldown_days ?? bulkCurrent.bulk_cooldown_days,
+  });
+
   const result = await pool.query(
     `
     UPDATE tenants
@@ -1788,7 +1851,12 @@ export async function adminUpdateTenant(id, patch = {}) {
         leads_enabled = $19,
         country = $20,
         dial_code = $21,
-        timezone = $22
+        timezone = $22,
+        warm_daily_limit = $23,
+        cold_daily_limit = $24,
+        bulk_window_start_hour = $25,
+        bulk_window_end_hour = $26,
+        bulk_cooldown_days = $27
     WHERE id = $1
     RETURNING *;
     `,
@@ -1815,6 +1883,11 @@ export async function adminUpdateTenant(id, patch = {}) {
       countryResolved.code,
       dialCode,
       timezoneValue,
+      bulkNext.warm_daily_limit,
+      bulkNext.cold_daily_limit,
+      bulkNext.bulk_window_start_hour,
+      bulkNext.bulk_window_end_hour,
+      bulkNext.bulk_cooldown_days,
     ]
   );
   return publicTenant(result.rows[0]);
@@ -1953,18 +2026,17 @@ export function isMessageQuotaExceeded(tenant) {
   return used >= quota;
 }
 
-function campaignCounts(results = []) {
-  const sent = results.filter((r) => r.status === 'sent').length;
-  const failed = results.filter((r) => r.status === 'failed').length;
-  const cancelled = results.filter((r) => r.status === 'cancelled' || r.status === 'skipped').length;
-  return {
-    total: results.length,
-    sent,
-    failed,
-    cancelled,
-    remaining: Math.max(0, results.length - sent - failed - cancelled),
-  };
-}
+export const BULK_TERMINAL_STATUSES = ['completed', 'stopped', 'failed', 'interrupted', 'cancelled'];
+export const BULK_RESUMABLE_STATUSES = [
+  'queued',
+  'waiting_next_day',
+  'waiting_window',
+  'paused_quota',
+  'paused_disconnected',
+  'paused_failures',
+  'paused',
+];
+const BULK_PENDING_ROW_STATUSES = ['pending', 'queued', 'deferred_daily_cap'];
 
 export function sanitizeBulkError(err) {
   const raw = err == null ? '' : err instanceof Error ? err.message : String(err);
@@ -1975,147 +2047,435 @@ export function sanitizeBulkError(err) {
     .slice(0, 180);
 }
 
-function publicCampaignRow(row, recipients = []) {
+function publicBulkRecipient(r) {
+  return {
+    phone: r.phone,
+    name: r.name || '',
+    bucket: r.bucket || 'cold',
+    status: r.status,
+    error: r.error || null,
+    at: r.sent_at || r.updated_at,
+  };
+}
+
+function publicCampaignRow(row, recipients = [], breakdown = null) {
   if (!row) return null;
-  const counts = campaignCounts(recipients.length ? recipients : [
-    ...Array(Number(row.sent) || 0).fill({ status: 'sent' }),
-    ...Array(Number(row.failed) || 0).fill({ status: 'failed' }),
-    ...Array(Number(row.cancelled) || 0).fill({ status: 'cancelled' }),
-  ]);
+  const total = Number(row.total) || 0;
+  const sent = Number(row.sent) || 0;
+  const failed = Number(row.failed) || 0;
+  const cancelled = Number(row.cancelled) || 0;
+  const skipped = Number(row.skipped) || 0;
   return {
     id: row.id,
     tenantId: row.tenant_id,
     status: row.status,
     message: row.summary || '',
     templatePreview: row.template_preview || '',
-    total: Number(row.total) || counts.total,
-    sent: Number(row.sent) || counts.sent,
-    failed: Number(row.failed) || counts.failed,
-    skipped: Number(row.cancelled) || counts.cancelled,
-    cancelled: Number(row.cancelled) || counts.cancelled,
-    remaining: Math.max(
-      0,
-      (Number(row.total) || counts.total) -
-        (Number(row.sent) || counts.sent) -
-        (Number(row.failed) || counts.failed) -
-        (Number(row.cancelled) || counts.cancelled)
-    ),
+    total,
+    sent,
+    failed,
+    cancelled,
+    skipped,
+    remaining: breakdown ? breakdown.pending : Math.max(0, total - sent - failed - cancelled - skipped),
+    warmTotal: Number(row.warm_total) || 0,
+    coldTotal: Number(row.cold_total) || 0,
+    pauseReason: row.pause_reason || null,
+    nextRunAt: row.next_run_at || null,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
-    results: recipients.map((r) => ({
-      phone: r.phone,
-      name: r.name || '',
-      status: r.status,
-      error: r.error || null,
-      at: r.updated_at,
-    })),
+    breakdown,
+    results: recipients.map(publicBulkRecipient),
   };
 }
 
-export async function markInterruptedBulkCampaigns() {
+export async function recoverBulkCampaignsOnBoot() {
   const pool = await getPool();
-  if (!pool) return 0;
+  if (!pool) return { campaigns: 0, recipients: 0 };
+  const rows = await pool.query(
+    `
+    UPDATE bulk_campaign_recipients r
+    SET status = 'pending', updated_at = NOW()
+    FROM bulk_campaigns c
+    WHERE r.campaign_id = c.id
+      AND r.status = 'sending'
+      AND c.status <> ALL($1::text[])
+    `,
+    [BULK_TERMINAL_STATUSES]
+  );
+  const campaigns = await pool.query(
+    `
+    UPDATE bulk_campaigns
+    SET status = 'queued',
+        next_run_at = NOW(),
+        summary = 'Resuming after server restart…'
+    WHERE status = 'running'
+    `
+  );
+  return { campaigns: campaigns.rowCount || 0, recipients: rows.rowCount || 0 };
+}
+
+export async function createBulkCampaign({ tenantId, summary, template, recipients = [] }) {
+  const pool = await getPool();
+  if (!pool || !tenantId) throw new Error('Database is not configured');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const created = await client.query(
+      `
+      INSERT INTO bulk_campaigns
+        (tenant_id, status, summary, template, template_preview, total, sent, failed, cancelled, next_run_at)
+      VALUES ($1, 'queued', $2, $3, $4, $5, 0, 0, 0, NOW())
+      RETURNING *;
+      `,
+      [
+        tenantId,
+        summary || 'Queued…',
+        String(template || ''),
+        String(template || '').slice(0, 240),
+        recipients.length,
+      ]
+    );
+    const campaign = created.rows[0];
+    if (recipients.length) {
+      await client.query(
+        `
+        INSERT INTO bulk_campaign_recipients
+          (campaign_id, tenant_id, phone, name, status, error, bucket, position)
+        SELECT $1, $2, x.phone, x.name, x.status, x.error, x.bucket, x.position
+        FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[])
+          AS x(phone, name, status, error, bucket, position)
+        `,
+        [
+          campaign.id,
+          tenantId,
+          recipients.map((r) => r.phone),
+          recipients.map((r) => r.name || ''),
+          recipients.map((r) => r.status || 'pending'),
+          recipients.map((r) => r.error || null),
+          recipients.map((r) => (r.bucket === 'warm' ? 'warm' : 'cold')),
+          recipients.map((_, i) => i + 1),
+        ]
+      );
+    }
+    await client.query('COMMIT');
+    await refreshBulkCampaignCounts(campaign.id);
+    return getBulkCampaign(campaign.id);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function refreshBulkCampaignCounts(campaignId) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return null;
+  const result = await pool.query(
+    `
+    WITH c AS (
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE status = 'sent')::int AS sent,
+        COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+        COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+        COUNT(*) FILTER (WHERE status LIKE 'skipped%')::int AS skipped,
+        COUNT(*) FILTER (WHERE bucket = 'warm' AND status NOT LIKE 'skipped%')::int AS warm_total,
+        COUNT(*) FILTER (WHERE bucket = 'cold' AND status NOT LIKE 'skipped%')::int AS cold_total
+      FROM bulk_campaign_recipients
+      WHERE campaign_id = $1
+    )
+    UPDATE bulk_campaigns b
+    SET total = c.total,
+        sent = c.sent,
+        failed = c.failed,
+        cancelled = c.cancelled,
+        skipped = c.skipped,
+        warm_total = c.warm_total,
+        cold_total = c.cold_total
+    FROM c
+    WHERE b.id = $1
+    RETURNING b.*
+    `,
+    [campaignId]
+  );
+  return result.rows[0] || null;
+}
+
+export async function getBulkCampaignBreakdown(campaignId) {
+  const pool = await getPool();
+  const empty = () => ({ pending: 0, sending: 0, sent: 0, failed: 0, skipped: 0, cancelled: 0 });
+  const out = { warm: empty(), cold: empty(), pending: 0 };
+  if (!pool || !campaignId) return out;
+  const result = await pool.query(
+    `
+    SELECT bucket, status, COUNT(*)::int AS n
+    FROM bulk_campaign_recipients
+    WHERE campaign_id = $1
+    GROUP BY bucket, status
+    `,
+    [campaignId]
+  );
+  for (const row of result.rows) {
+    const bucket = row.bucket === 'warm' ? out.warm : out.cold;
+    const status = BULK_PENDING_ROW_STATUSES.includes(row.status)
+      ? 'pending'
+      : String(row.status).startsWith('skipped')
+        ? 'skipped'
+        : row.status;
+    if (bucket[status] === undefined) bucket[status] = 0;
+    bucket[status] += row.n;
+    if (status === 'pending' || status === 'sending') out.pending += row.n;
+  }
+  return out;
+}
+
+export async function getBulkCampaign(campaignId, { withResults = 0 } = {}) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return null;
+  const result = await pool.query(`SELECT * FROM bulk_campaigns WHERE id = $1`, [campaignId]);
+  const row = result.rows[0];
+  if (!row) return null;
+  const breakdown = await getBulkCampaignBreakdown(row.id);
+  const recents = withResults ? await listBulkCampaignRecentResults(row.id, withResults) : [];
+  return publicCampaignRow(row, recents, breakdown);
+}
+
+export async function getOpenBulkCampaignRow(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return null;
+  const result = await pool.query(
+    `
+    SELECT * FROM bulk_campaigns
+    WHERE tenant_id = $1 AND status <> ALL($2::text[])
+    ORDER BY started_at DESC
+    LIMIT 1
+    `,
+    [tenantId, BULK_TERMINAL_STATUSES]
+  );
+  return result.rows[0] || null;
+}
+
+export async function getLatestBulkCampaignRow(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return null;
+  const result = await pool.query(
+    `SELECT * FROM bulk_campaigns WHERE tenant_id = $1 ORDER BY started_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  return result.rows[0] || null;
+}
+
+export async function listBulkCampaignRecentResults(campaignId, limit = 200) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return [];
+  const result = await pool.query(
+    `
+    SELECT * FROM bulk_campaign_recipients
+    WHERE campaign_id = $1 AND status <> ALL($2::text[])
+    ORDER BY updated_at DESC, id DESC
+    LIMIT $3
+    `,
+    [campaignId, BULK_PENDING_ROW_STATUSES, Math.min(Number(limit) || 200, 1000)]
+  );
+  return result.rows;
+}
+
+/** Atomically move a resumable (or stale running) campaign to running. */
+export async function claimBulkCampaign(campaignId) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return null;
   const result = await pool.query(
     `
     UPDATE bulk_campaigns
-    SET status = 'interrupted',
-        summary = 'Stopped when the server restarted. Remaining numbers were not sent.',
-        finished_at = COALESCE(finished_at, NOW())
-    WHERE status = 'running'
-    RETURNING id
-    `
-  );
-  if (result.rowCount) {
-    await pool.query(
-      `
-      UPDATE bulk_campaign_recipients
-      SET status = 'cancelled',
-          error = 'Server restarted',
-          updated_at = NOW()
-      WHERE campaign_id = ANY($1::uuid[])
-        AND status IN ('queued', 'pending', 'sending')
-      `,
-      [result.rows.map((r) => r.id)]
-    );
-  }
-  return result.rowCount || 0;
-}
-
-export async function createBulkCampaign({
-  tenantId,
-  summary,
-  templatePreview,
-  recipients = [],
-}) {
-  const pool = await getPool();
-  if (!pool || !tenantId) throw new Error('Database is not configured');
-  const created = await pool.query(
-    `
-    INSERT INTO bulk_campaigns
-      (tenant_id, status, summary, template_preview, total, sent, failed, cancelled)
-    VALUES ($1, 'running', $2, $3, $4, 0, 0, 0)
-    RETURNING *;
+    SET status = 'running',
+        heartbeat_at = NOW(),
+        pause_reason = NULL,
+        next_run_at = NULL,
+        finished_at = NULL
+    WHERE id = $1
+      AND (
+        status = ANY($2::text[])
+        OR (status = 'running' AND (heartbeat_at IS NULL OR heartbeat_at < NOW() - INTERVAL '5 minutes'))
+      )
+    RETURNING *
     `,
-    [tenantId, summary || 'Starting campaign…', String(templatePreview || '').slice(0, 240), recipients.length]
+    [campaignId, BULK_RESUMABLE_STATUSES]
   );
-  const campaign = created.rows[0];
-  for (const row of recipients) {
-    await pool.query(
-      `
-      INSERT INTO bulk_campaign_recipients (campaign_id, tenant_id, phone, name, status)
-      VALUES ($1, $2, $3, $4, 'queued')
-      `,
-      [campaign.id, tenantId, row.phone, row.name || '']
-    );
-  }
-  return publicCampaignRow(campaign, recipients.map((r) => ({ ...r, status: 'queued' })));
+  return result.rows[0] || null;
 }
 
-export async function saveBulkCampaignProgress(campaignId, { status, summary, results = [], finishedAt = null } = {}) {
+export async function setBulkCampaignState(
+  campaignId,
+  { status, summary = null, nextRunAt = null, pauseReason = null, finished = false } = {}
+) {
   const pool = await getPool();
   if (!pool || !campaignId) return null;
-  const counts = campaignCounts(results);
-  const updated = await pool.query(
+  const result = await pool.query(
     `
     UPDATE bulk_campaigns
     SET status = $2,
-        summary = $3,
-        total = $4,
-        sent = $5,
-        failed = $6,
-        cancelled = $7,
-        finished_at = $8
+        summary = COALESCE($3, summary),
+        next_run_at = $4,
+        pause_reason = $5,
+        heartbeat_at = NOW(),
+        finished_at = CASE WHEN $6 THEN COALESCE(finished_at, NOW()) ELSE NULL END
     WHERE id = $1
-    RETURNING *;
+    RETURNING *
     `,
-    [
-      campaignId,
-      status,
-      summary || '',
-      counts.total,
-      counts.sent,
-      counts.failed,
-      counts.cancelled,
-      finishedAt,
-    ]
+    [campaignId, status, summary, nextRunAt, pauseReason, Boolean(finished)]
   );
-  for (const row of results) {
-    await pool.query(
-      `
-      UPDATE bulk_campaign_recipients
-      SET name = COALESCE(NULLIF($3, ''), name),
-          status = $4,
-          error = $5,
-          updated_at = NOW()
-      WHERE campaign_id = $1 AND phone = $2
-      `,
-      [campaignId, row.phone, row.name || '', row.status, row.error || null]
-    );
-  }
-  return updated.rows[0] || null;
+  return result.rows[0] || null;
 }
 
-export async function listBulkCampaigns(tenantId, { limit = 20 } = {}) {
+export async function touchBulkCampaign(campaignId, summary = null) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return;
+  await pool.query(
+    `UPDATE bulk_campaigns SET heartbeat_at = NOW(), summary = COALESCE($2, summary) WHERE id = $1`,
+    [campaignId, summary]
+  );
+}
+
+/** Warm rows always come before cold rows; within a bucket, upload order. */
+export async function nextPendingBulkRecipient(campaignId) {
+  const pool = await getPool();
+  if (!pool || !campaignId) return null;
+  const result = await pool.query(
+    `
+    SELECT * FROM bulk_campaign_recipients
+    WHERE campaign_id = $1 AND status = ANY($2::text[])
+    ORDER BY CASE WHEN bucket = 'warm' THEN 0 ELSE 1 END, position NULLS LAST, id
+    LIMIT 1
+    `,
+    [campaignId, BULK_PENDING_ROW_STATUSES]
+  );
+  return result.rows[0] || null;
+}
+
+export async function updateBulkRecipient(recipientId, { status, error = null, sent = false } = {}) {
+  const pool = await getPool();
+  if (!pool || !recipientId) return;
+  await pool.query(
+    `
+    UPDATE bulk_campaign_recipients
+    SET status = $2,
+        error = $3,
+        sent_at = CASE WHEN $4 THEN NOW() ELSE sent_at END,
+        updated_at = NOW()
+    WHERE id = $1
+    `,
+    [recipientId, status, error ? sanitizeBulkError(error) : null, Boolean(sent)]
+  );
+}
+
+export async function cancelPendingBulkRecipients(campaignId, reason = 'Stopped by user') {
+  const pool = await getPool();
+  if (!pool || !campaignId) return 0;
+  const result = await pool.query(
+    `
+    UPDATE bulk_campaign_recipients
+    SET status = 'cancelled', error = $2, updated_at = NOW()
+    WHERE campaign_id = $1 AND status = ANY($3::text[])
+    `,
+    [campaignId, sanitizeBulkError(reason), [...BULK_PENDING_ROW_STATUSES, 'sending']]
+  );
+  return result.rowCount || 0;
+}
+
+export function bulkDailyUsage(row, today) {
+  const same = row?.bulk_counter_date && String(row.bulk_counter_date) === String(today);
+  return {
+    warm: same ? Number(row.warm_sent_today) || 0 : 0,
+    cold: same ? Number(row.cold_sent_today) || 0 : 0,
+  };
+}
+
+export async function incrementBulkDailyUsage(tenantId, bucket, today) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return null;
+  const warm = bucket === 'warm' ? 1 : 0;
+  const cold = bucket === 'warm' ? 0 : 1;
+  const result = await pool.query(
+    `
+    UPDATE tenants
+    SET warm_sent_today = CASE WHEN bulk_counter_date = $2 THEN warm_sent_today ELSE 0 END + $3,
+        cold_sent_today = CASE WHEN bulk_counter_date = $2 THEN cold_sent_today ELSE 0 END + $4,
+        bulk_counter_date = $2
+    WHERE id = $1
+    RETURNING warm_sent_today, cold_sent_today, bulk_counter_date
+    `,
+    [tenantId, String(today), warm, cold]
+  );
+  return result.rows[0] || null;
+}
+
+export async function listRecentBulkSentPhones(tenantId, days) {
+  const pool = await getPool();
+  const n = Math.max(0, Number(days) || 0);
+  if (!pool || !tenantId || !n) return [];
+  const result = await pool.query(
+    `
+    SELECT DISTINCT phone
+    FROM bulk_campaign_recipients
+    WHERE tenant_id = $1
+      AND status = 'sent'
+      AND COALESCE(sent_at, updated_at) > NOW() - ($2::int * INTERVAL '1 day')
+    `,
+    [tenantId, n]
+  );
+  return result.rows.map((r) => r.phone);
+}
+
+/** Local history only (no live WhatsApp calls): handled chats, leads and reminder customers. */
+export async function listTenantWarmPhoneSources(tenantId) {
+  const pool = await getPool();
+  if (!pool || !tenantId) return { chats: [], leads: [], accounts: [] };
+  const [chats, leads, accounts] = await Promise.all([
+    pool.query(
+      `
+      SELECT DISTINCT COALESCE(NULLIF(phone, ''), NULLIF(split_part(jid, '@', 1), '')) AS phone
+      FROM message_logs
+      WHERE tenant_id = $1
+        AND COALESCE(source, '') NOT IN ('bulk', 'bulk_failed', 'reminder')
+        AND (COALESCE(phone, '') <> '' OR COALESCE(jid, '') <> '')
+      `,
+      [tenantId]
+    ),
+    pool.query(
+      `SELECT DISTINCT customer_phone AS phone FROM tenant_leads WHERE tenant_id = $1 AND COALESCE(customer_phone, '') <> ''`,
+      [tenantId]
+    ),
+    pool
+      .query(`SELECT DISTINCT phone FROM reminder_accounts WHERE tenant_id = $1 AND COALESCE(phone, '') <> ''`, [
+        tenantId,
+      ])
+      .catch(() => ({ rows: [] })),
+  ]);
+  return {
+    chats: chats.rows.map((r) => r.phone).filter(Boolean),
+    leads: leads.rows.map((r) => r.phone).filter(Boolean),
+    accounts: accounts.rows.map((r) => r.phone).filter(Boolean),
+  };
+}
+
+export async function listDueBulkCampaigns({ limit = 50 } = {}) {
+  const pool = await getPool();
+  if (!pool) return [];
+  const result = await pool.query(
+    `
+    SELECT * FROM bulk_campaigns
+    WHERE (status = ANY($1::text[]) AND (next_run_at IS NULL OR next_run_at <= NOW()))
+       OR (status = 'running' AND (heartbeat_at IS NULL OR heartbeat_at < NOW() - INTERVAL '5 minutes'))
+    ORDER BY started_at ASC
+    LIMIT $2
+    `,
+    [BULK_RESUMABLE_STATUSES, Math.min(Number(limit) || 50, 200)]
+  );
+  return result.rows;
+}
+
+export async function listBulkCampaigns(tenantId, { limit = 20, rowsPerCampaign = 200 } = {}) {
   const pool = await getPool();
   if (!pool || !tenantId) return [];
   const campaigns = await pool.query(
@@ -2131,11 +2491,19 @@ export async function listBulkCampaigns(tenantId, { limit = 20 } = {}) {
   const ids = campaigns.rows.map((r) => r.id);
   const recips = await pool.query(
     `
-    SELECT * FROM bulk_campaign_recipients
-    WHERE campaign_id = ANY($1::uuid[])
-    ORDER BY id ASC
+    SELECT * FROM (
+      SELECT r.*,
+        ROW_NUMBER() OVER (
+          PARTITION BY campaign_id
+          ORDER BY CASE WHEN status = ANY($3::text[]) THEN 1 ELSE 0 END, updated_at DESC, id DESC
+        ) AS rn
+      FROM bulk_campaign_recipients r
+      WHERE campaign_id = ANY($1::uuid[])
+    ) x
+    WHERE rn <= $2
+    ORDER BY campaign_id, rn
     `,
-    [ids]
+    [ids, Math.min(Number(rowsPerCampaign) || 200, 1000), BULK_PENDING_ROW_STATUSES]
   );
   const byCampaign = new Map();
   for (const row of recips.rows) {
@@ -2255,12 +2623,27 @@ export async function listTenantRecentChatPhones(tenantId, { limit = 2000 } = {}
   return result.rows;
 }
 
-export function normalizeMutedPhone(raw, countryOrTenant) {
-  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(countryOrTenant));
+export function normalizeMutedPhone(raw, countryOrTenant, options = {}) {
+  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(countryOrTenant), options);
 }
 
 function mutedPhoneVariants(raw, countryOrTenant) {
-  return phoneVariantsForCountry(raw, countryOrTenant || tenantPhoneContext(countryOrTenant));
+  const ctx = countryOrTenant || tenantPhoneContext(countryOrTenant);
+  const variants = new Set(phoneVariantsForCountry(raw, ctx));
+  const stored = normalizeStoredPhone(raw, ctx);
+  if (stored) for (const v of phoneVariantsForCountry(`+${stored}`, ctx)) variants.add(v);
+  return [...variants];
+}
+
+/** Set of every stored/legacy variant of the tenant's Bot Off numbers. */
+export async function loadTenantMutedPhoneSet(tenantId, countryOrTenant) {
+  const ctx = countryOrTenant || (await getTenantById(tenantId));
+  const muted = await listTenantMutedContacts(tenantId);
+  const set = new Set();
+  for (const row of muted) {
+    for (const v of mutedPhoneVariants(row.phone, ctx)) set.add(v);
+  }
+  return set;
 }
 
 export async function listTenantMutedContacts(tenantId) {
@@ -2366,7 +2749,7 @@ export async function listTenantMutedSuggestions(tenantId) {
     });
   }
   for (const chat of chats) {
-    const phone = normalizeMutedPhone(chat.phone, ctx);
+    const phone = normalizeMutedPhone(chat.phone, ctx, { assumeInternational: true });
     if (!phone || mutedSet.has(phone) || map.has(phone)) continue;
     map.set(phone, { phone, name: '', source: 'chat' });
   }

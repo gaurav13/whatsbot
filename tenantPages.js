@@ -378,7 +378,7 @@ export function tenantDashboardPage() {
       <div class="tab-panel" id="panel-bulk" hidden>
       <div class="card" id="bulkCard">
         <h2 style="margin:0 0 10px;font-size:1.05rem">Bulk Messaging</h2>
-        <p class="meta">Pick recipients, write a message, then send slowly with pauses so WhatsApp is less likely to flag the number. Max 100 recipients per campaign.</p>
+        <p class="meta">Pick recipients, write a message, and the campaign sends itself over the following days: people who have chatted with you first, new numbers last, within daily limits and your send window. Up to <span id="bulkMaxLabel">1,000</span> recipients per campaign.</p>
 
         <div class="bulk-grid">
         <div class="opt-card">
@@ -405,11 +405,15 @@ export function tenantDashboardPage() {
           </div>
           <div class="src-panel" id="bulkSrc-csv" hidden>
             <p class="meta">Use a <code>phone</code> column (optional <code>name</code>). Extra columns are ignored.</p>
+            <p class="meta">Always include <code>+</code> and the country code (e.g. <code>+919876543210</code>, <code>+819012345678</code>). In Excel, format the phone column as <strong>Text</strong> so numbers don't turn into <code>9.19E+11</code>.</p>
+            <div class="row" style="margin-top:0">
+              <button id="bulkSampleCsvBtn" class="secondary" type="button">Download Sample CSV</button>
+            </div>
             <input id="bulkCsvFile" type="file" accept=".csv,text/csv" />
             <p class="meta" id="bulkCsvStatus"></p>
           </div>
           <div class="src-panel" id="bulkSrc-paste" hidden>
-            <textarea id="bulkPaste" placeholder="9876543210, 919876543210&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
+            <textarea id="bulkPaste" placeholder="+919876543210, +6581234567&#10;one number per line or comma-separated" style="min-height:80px"></textarea>
             <div class="row">
               <button id="bulkPasteBtn" class="secondary" type="button">Add pasted numbers</button>
             </div>
@@ -424,22 +428,39 @@ export function tenantDashboardPage() {
         </div>
         </div>
 
+        <div class="opt-card" id="bulkPlanCard" hidden>
+          <h3>Campaign plan</h3>
+          <div class="bulk-stats">
+            <div class="bulk-stat">Warm <strong id="bulkPlanWarm">0</strong></div>
+            <div class="bulk-stat">Cold <strong id="bulkPlanCold">0</strong></div>
+            <div class="bulk-stat">Skipped <strong id="bulkPlanSkipped">0</strong></div>
+            <div class="bulk-stat">Est. days <strong id="bulkPlanDays">—</strong></div>
+          </div>
+          <p class="meta" id="bulkPlanDetail"></p>
+          <p class="meta" id="bulkPlanToday"></p>
+          <p class="meta" id="bulkPlanQuota" style="color:#f5c542" hidden></p>
+          <p class="meta" style="margin-top:8px">⚠️ Messages go out through your linked WhatsApp (QR / linked device). Bulk sending this way always carries a risk of the number being restricted or banned. For heavy outreach to new contacts, use the official WhatsApp Business API.</p>
+        </div>
+
         <div class="opt-card">
           <h3>Message</h3>
           <p class="meta">Use <code>{name}</code> to insert the contact name. If a number has no name, that placeholder is removed cleanly.</p>
           <textarea id="bulkMessage" placeholder="Hi {name}, this is a quick update from our team." style="min-height:90px"></textarea>
           <div class="row">
             <button id="bulkSendBtn" type="button">Send Bulk Messages</button>
-            <button id="bulkStopBtn" class="secondary" type="button" hidden>Stop Sending</button>
+            <button id="bulkResumeBtn" class="secondary" type="button" hidden>Resume Now</button>
+            <button id="bulkStopBtn" class="secondary" type="button" hidden>Stop Campaign</button>
           </div>
-          <p class="meta" id="bulkSendHint">Sends wait 5–12 seconds between numbers, then pause 45–60 seconds after every 15 messages.</p>
+          <p class="meta" id="bulkSendHint">Warm contacts (people who chatted with you) go first, then new (cold) numbers, within daily limits and your send window. Each send waits 5–12 seconds, with a 45–60 second pause after every 15 messages. The campaign continues by itself day after day, including after server restarts.</p>
           <p class="meta" id="bulkSendStatus"></p>
           <div class="bulk-stats" id="bulkStats" hidden>
             <div class="bulk-stat">Total <strong id="bulkStatTotal">0</strong></div>
             <div class="bulk-stat">Sent <strong id="bulkStatSent">0</strong></div>
             <div class="bulk-stat">Failed <strong id="bulkStatFailed">0</strong></div>
+            <div class="bulk-stat">Skipped <strong id="bulkStatSkipped">0</strong></div>
             <div class="bulk-stat">Remaining <strong id="bulkStatRemain">0</strong></div>
           </div>
+          <p class="meta" id="bulkStatBuckets" hidden></p>
           <div class="log-list" id="bulkResultLog" hidden></div>
         </div>
 
@@ -1263,6 +1284,81 @@ export function tenantDashboardPage() {
       let bulkWaNumbers = [];
       let bulkUiReady = false;
       let currentBulkSrc = 'saved';
+      let bulkMaxRecipients = 1000;
+      let bulkPreviewTimer = null;
+      let bulkPreviewSeq = 0;
+      const BULK_TERMINAL = ['completed', 'stopped', 'failed', 'interrupted', 'cancelled'];
+
+      function scheduleBulkPreview() {
+        clearTimeout(bulkPreviewTimer);
+        bulkPreviewTimer = setTimeout(loadBulkPreview, 700);
+      }
+
+      async function loadBulkPreview() {
+        const card = document.getElementById('bulkPlanCard');
+        if (!card) return;
+        const recipients = [...bulkSelected.values()];
+        if (!recipients.length) {
+          card.hidden = true;
+          return;
+        }
+        const seq = ++bulkPreviewSeq;
+        document.getElementById('bulkPlanDetail').textContent = 'Checking chat history and limits…';
+        card.hidden = false;
+        try {
+          const res = await fetch('/api/tenant/bulk/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recipients })
+          });
+          const data = await res.json();
+          if (seq !== bulkPreviewSeq) return;
+          if (!res.ok) throw new Error(data.error || 'Could not build plan');
+          renderBulkPlan(data);
+        } catch (err) {
+          if (seq !== bulkPreviewSeq) return;
+          document.getElementById('bulkPlanDetail').textContent = err.message || 'Could not build plan';
+        }
+      }
+
+      function plural(n, word) {
+        return n + ' ' + word + (n === 1 ? '' : 's');
+      }
+
+      function renderBulkPlan(data) {
+        const c = data.counts || {};
+        const p = data.policy || {};
+        const t = data.today || {};
+        const e = data.estimate || {};
+        const q = data.quota || {};
+        const skipped = (c.skippedMuted || 0) + (c.skippedCooldown || 0);
+        document.getElementById('bulkPlanWarm').textContent = c.warm || 0;
+        document.getElementById('bulkPlanCold').textContent = c.cold || 0;
+        document.getElementById('bulkPlanSkipped').textContent = skipped;
+        document.getElementById('bulkPlanDays').textContent =
+          e.days === null || e.days === undefined ? '—' : String(e.days);
+        const bits = [];
+        bits.push('Warm = has chatted with you before, sent first at up to ' + (p.warmLimit || 0) + '/day. Cold = new numbers, sent after all warm ones at up to ' + (p.coldLimit || 0) + '/day.');
+        if (e.days === null) {
+          bits.push('A daily limit is 0, so this campaign cannot finish. Ask support to raise the limit.');
+        } else if (e.days) {
+          bits.push('Estimated ' + plural(e.days, 'day') + ' to finish' +
+            (c.warm ? ' (warm done by day ' + (e.warmDays || 1) + ')' : '') +
+            (c.cold ? ', cold over ' + plural(e.coldDays || 0, 'sending day') : '') + '.');
+        }
+        if (c.skippedMuted) bits.push(plural(c.skippedMuted, 'number') + ' on Bot Off will be skipped.');
+        if (c.skippedCooldown) bits.push(plural(c.skippedCooldown, 'number') + ' bulk-messaged in the last ' + (p.cooldownDays || 0) + ' days will be skipped.');
+        if (c.capped) bits.push(plural(c.capped, 'number') + ' over the ' + (data.maxRecipients || bulkMaxRecipients) + ' limit will be dropped.');
+        document.getElementById('bulkPlanDetail').textContent = bits.join(' ');
+        document.getElementById('bulkPlanToday').textContent =
+          'Today left: ' + (t.warmRemaining || 0) + '/' + (t.warmLimit || 0) + ' warm · ' +
+          (t.coldRemaining || 0) + '/' + (t.coldLimit || 0) + ' cold · send window ' +
+          (p.window || '') + ' (' + (p.timezone || '') + ')' +
+          (p.inWindowNow ? '' : ' — outside the window now, sending starts at the next window.');
+        const quotaEl = document.getElementById('bulkPlanQuota');
+        quotaEl.hidden = !q.warning;
+        quotaEl.textContent = q.warning || '';
+      }
 
       function showBulkSrc(id) {
         const allowed = ['saved', 'wa', 'csv', 'paste'];
@@ -1291,6 +1387,7 @@ export function tenantDashboardPage() {
         const empty = document.getElementById('bulkSelectedEmpty');
         const count = document.getElementById('bulkSelectedCount');
         count.textContent = String(bulkSelected.size);
+        scheduleBulkPreview();
         if (!bulkSelected.size) {
           empty.hidden = false;
           list.innerHTML = '';
@@ -1521,6 +1618,19 @@ export function tenantDashboardPage() {
         document.getElementById('bulkWaFilter').addEventListener('input', () => renderBulkWaNumbers());
         document.getElementById('bulkSendBtn').onclick = startBulkSend;
         document.getElementById('bulkStopBtn').onclick = stopBulkSend;
+        document.getElementById('bulkResumeBtn').onclick = resumeBulkSend;
+        document.getElementById('bulkSampleCsvBtn').onclick = () => {
+          window.location.href = '/api/tenant/bulk/sample.csv';
+        };
+        fetch('/api/tenant/bulk')
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (!data) return;
+            bulkMaxRecipients = Number(data.maxRecipients) || bulkMaxRecipients;
+            const label = document.getElementById('bulkMaxLabel');
+            if (label) label.textContent = bulkMaxRecipients.toLocaleString();
+          })
+          .catch(() => {});
         renderBulkSelected();
         pollBulkStatus();
         loadBulkHistory();
@@ -1534,38 +1644,56 @@ export function tenantDashboardPage() {
         const log = document.getElementById('bulkResultLog');
         const sendBtn = document.getElementById('bulkSendBtn');
         const stopBtn = document.getElementById('bulkStopBtn');
+        const resumeBtn = document.getElementById('bulkResumeBtn');
+        const buckets = document.getElementById('bulkStatBuckets');
         if (!job) {
           stats.hidden = true;
           log.hidden = true;
           stopBtn.hidden = true;
+          resumeBtn.hidden = true;
+          buckets.hidden = true;
           sendBtn.disabled = false;
           return;
         }
-        const running = job.status === 'running';
-        sendBtn.disabled = running;
-        stopBtn.hidden = !running;
-        status.textContent = job.message || job.status;
+        const open = !BULK_TERMINAL.includes(job.status);
+        const sendingNow = job.status === 'running';
+        const resumable = open && !sendingNow;
+        sendBtn.disabled = open;
+        stopBtn.hidden = !open;
+        resumeBtn.hidden = !(resumable && /^paused/.test(job.status));
+        let text = friendlyBulkStatus(job.status) + ' — ' + (job.message || '');
+        if (resumable && job.nextRunLabel) text += ' Next attempt: ' + job.nextRunLabel + '.';
+        status.textContent = text;
         status.className = 'meta' + (job.status === 'completed' ? ' ok' : '');
         stats.hidden = false;
         document.getElementById('bulkStatTotal').textContent = job.total || 0;
         document.getElementById('bulkStatSent').textContent = job.sent || 0;
         document.getElementById('bulkStatFailed').textContent = job.failed || 0;
+        document.getElementById('bulkStatSkipped').textContent = (job.skipped || 0) + (job.cancelled || 0);
         document.getElementById('bulkStatRemain').textContent = job.remaining || 0;
-        const rows = (job.results || []).slice().reverse();
+        const b = job.breakdown;
+        buckets.hidden = !b;
+        if (b) {
+          buckets.textContent = 'Warm: ' + (b.warm.sent || 0) + ' sent, ' + ((b.warm.pending || 0) + (b.warm.sending || 0)) +
+            ' left · Cold: ' + (b.cold.sent || 0) + ' sent, ' + ((b.cold.pending || 0) + (b.cold.sending || 0)) +
+            ' left (cold starts after all warm are done).';
+        }
+        const rows = job.results || [];
         log.hidden = !rows.length;
         log.innerHTML = rows.map((r) => {
           const cls = r.status === 'sent' ? 'log-ok' : (r.status === 'failed' || r.status === 'cancelled' ? 'log-err' : '');
           const extra = r.error ? ' — ' + r.error : '';
-          const who = (r.name ? r.name + ' · ' : '') + r.phone;
-          return '<div class="' + cls + '">' + htmlEsc(r.status) + ': ' + htmlEsc(who) + htmlEsc(extra) + '</div>';
+          const who = (r.name ? r.name + ' · ' : '') + r.phone + ' (' + (r.bucket || 'cold') + ')';
+          return '<div class="' + cls + '">' + htmlEsc(friendlyBulkStatus(r.status)) + ': ' + htmlEsc(who) + htmlEsc(extra) + '</div>';
         }).join('');
-        if (running && !bulkPollTimer) {
-          bulkPollTimer = setInterval(pollBulkStatus, 1500);
-        }
-        if (!running && bulkPollTimer) {
-          clearInterval(bulkPollTimer);
+        const wantMs = sendingNow ? 1500 : open ? 30000 : 0;
+        if (bulkPollTimer && bulkPollTimer.ms !== wantMs) {
+          clearInterval(bulkPollTimer.id);
           bulkPollTimer = null;
-          loadBulkHistory();
+          if (!wantMs) loadBulkHistory();
+        }
+        if (wantMs && !bulkPollTimer) {
+          bulkPollTimer = { id: setInterval(pollBulkStatus, wantMs), ms: wantMs };
         }
       }
 
@@ -1575,8 +1703,20 @@ export function tenantDashboardPage() {
         if (status === 'interrupted') return 'Interrupted (server restart)';
         if (status === 'failed') return 'Failed';
         if (status === 'running') return 'Sending';
+        if (status === 'queued') return 'Queued';
+        if (status === 'waiting_next_day') return 'Waiting for tomorrow (daily limit)';
+        if (status === 'waiting_window') return 'Waiting for send window';
+        if (status === 'paused_quota') return 'Paused (message quota)';
+        if (status === 'paused_disconnected') return 'Paused (WhatsApp disconnected)';
+        if (status === 'paused_failures') return 'Paused (too many failures)';
+        if (status === 'paused') return 'Paused';
         if (status === 'cancelled') return 'Cancelled';
         if (status === 'sent') return 'Sent';
+        if (status === 'sending') return 'Sending';
+        if (status === 'pending') return 'Pending';
+        if (status === 'skipped_muted') return 'Skipped (Bot Off)';
+        if (status === 'skipped_cooldown') return 'Skipped (recently messaged)';
+        if (status === 'deferred_daily_cap') return 'Deferred (daily limit)';
         return status || '';
       }
 
@@ -1595,13 +1735,16 @@ export function tenantDashboardPage() {
           const rows = (c.results || []).map((r) => {
             const cls = r.status === 'sent' ? 'log-ok' : (r.status === 'failed' || r.status === 'cancelled' ? 'log-err' : '');
             const extra = r.error ? ' — ' + r.error : '';
-            const who = (r.name ? r.name + ' · ' : '') + r.phone;
+            const who = (r.name ? r.name + ' · ' : '') + r.phone + (r.bucket ? ' (' + r.bucket + ')' : '');
             return '<div class="' + cls + '">' + htmlEsc(friendlyBulkStatus(r.status)) + ': ' + htmlEsc(who) + htmlEsc(extra) + '</div>';
           }).join('');
+          const shown = (c.results || []).length;
+          const more = c.total > shown ? '<div class="meta">Showing latest ' + shown + ' of ' + c.total + ' numbers.</div>' : '';
           return '<details class="hist"><summary>' + htmlEsc(when) + ' · ' +
             htmlEsc(friendlyBulkStatus(c.status)) +
-            ' · ' + (c.total || 0) + ' total · ' + (c.sent || 0) + ' sent · ' +
-            (c.failed || 0) + ' failed · ' + (c.cancelled || c.skipped || 0) + ' cancelled</summary>' +
+            ' · ' + (c.total || 0) + ' total (' + (c.warmTotal || 0) + ' warm / ' + (c.coldTotal || 0) + ' cold) · ' +
+            (c.sent || 0) + ' sent · ' + (c.failed || 0) + ' failed · ' +
+            (c.skipped || 0) + ' skipped · ' + (c.cancelled || 0) + ' cancelled</summary>' + more +
             preview + (rows ? '<div class="log-list" style="margin-top:8px">' + rows + '</div>' : '') +
             '</details>';
         }).join('');
@@ -1643,11 +1786,11 @@ export function tenantDashboardPage() {
           status.textContent = 'Write a message first. You can use {name}.';
           return;
         }
-        if (recipients.length > 100) {
-          status.textContent = 'Safety cap: send at most 100 numbers per campaign. Remove some recipients.';
+        if (recipients.length > bulkMaxRecipients) {
+          status.textContent = 'At most ' + bulkMaxRecipients.toLocaleString() + ' numbers per campaign. Remove some recipients.';
           return;
         }
-        status.textContent = 'Starting campaign…';
+        status.textContent = 'Queuing campaign…';
         try {
           const res = await fetch('/api/tenant/bulk/send', {
             method: 'POST',
@@ -1663,7 +1806,19 @@ export function tenantDashboardPage() {
         }
       }
 
+      async function resumeBulkSend() {
+        try {
+          const res = await fetch('/api/tenant/bulk/resume', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not resume');
+          renderBulkJob(data.job);
+        } catch (err) {
+          document.getElementById('bulkSendStatus').textContent = err.message || 'Could not resume';
+        }
+      }
+
       async function stopBulkSend() {
+        if (!confirm('Stop this campaign? Numbers not yet sent will be cancelled.')) return;
         try {
           const res = await fetch('/api/tenant/bulk/stop', { method: 'POST' });
           const data = await res.json();

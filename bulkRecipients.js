@@ -4,8 +4,41 @@ import { normalizePhoneForCountry, tenantPhoneContext } from './countries.js';
 
 const MAX_ROWS = 5000;
 
-export function normalizeBulkPhone(raw, countryOrTenant) {
-  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(null));
+export const BULK_SAMPLE_CSV = [
+  'phone,name',
+  '+919876543210,Ravi Kumar',
+  '+819012345678,Yuki Tanaka',
+  '+61412345678,Olivia Smith',
+  '+447700900123,James Brown',
+  '',
+].join('\r\n');
+
+const PHONE_HEADER_KEYS = [
+  'phone',
+  'mobile',
+  'number',
+  'whatsapp',
+  'contact',
+  'msisdn',
+  'phone_number',
+  'phonenumber',
+  'whatsapp_number',
+  'mobile_no',
+  'mobile_number',
+  'phone_no',
+];
+const NAME_HEADER_KEYS = ['name', 'customer', 'customer_name', 'full_name', 'fullname'];
+
+export function normalizeBulkPhone(raw, countryOrTenant, options = {}) {
+  return normalizePhoneForCountry(raw, countryOrTenant || tenantPhoneContext(null), options);
+}
+
+function headerKey(cell) {
+  return String(cell || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
 }
 
 function splitCsvLine(line) {
@@ -39,11 +72,9 @@ function splitCsvLine(line) {
 }
 
 function headerIndex(cells) {
-  const lower = cells.map((c) => String(c || '').trim().toLowerCase());
-  const phoneKeys = ['phone', 'mobile', 'number', 'whatsapp', 'contact', 'msisdn', 'phone_number', 'phonenumber'];
-  const nameKeys = ['name', 'customer', 'customer_name', 'full_name', 'fullname'];
-  const phone = lower.findIndex((c) => phoneKeys.includes(c.replace(/\s+/g, '_')));
-  const name = lower.findIndex((c) => nameKeys.includes(c.replace(/\s+/g, '_')));
+  const keys = cells.map(headerKey);
+  const phone = keys.findIndex((k) => PHONE_HEADER_KEYS.includes(k));
+  const name = keys.findIndex((k) => NAME_HEADER_KEYS.includes(k));
   const looksLikeHeader = phone >= 0 || name >= 0;
   return looksLikeHeader ? { phone: phone >= 0 ? phone : 0, name: name >= 0 ? name : -1 } : null;
 }
@@ -153,8 +184,7 @@ export function parseBulkPaste(text, countryOrTenant) {
 export function mergeSavedContacts({ chats = [], leads = [], countryOrTenant } = {}) {
   const map = new Map();
 
-  const upsert = (rawPhone, extra = {}) => {
-    const phone = normalizeBulkPhone(rawPhone, countryOrTenant);
+  const upsert = (phone, extra = {}) => {
     if (!phone) return;
     const prev = map.get(phone) || {
       phone,
@@ -175,7 +205,7 @@ export function mergeSavedContacts({ chats = [], leads = [], countryOrTenant } =
   };
 
   for (const row of chats) {
-    upsert(row.phone || row.jid, {
+    upsert(normalizeBulkPhone(row.phone || row.jid, countryOrTenant, { assumeInternational: true }), {
       source: 'chat',
       lastAt: row.last_at,
       context: 'Recent chat',
@@ -184,7 +214,7 @@ export function mergeSavedContacts({ chats = [], leads = [], countryOrTenant } =
   for (const row of leads) {
     const details = row.lead_details && typeof row.lead_details === 'object' ? row.lead_details : {};
     const contextBits = [details.source, details.project, details.message].filter(Boolean);
-    upsert(row.customer_phone, {
+    upsert(normalizeBulkPhone(row.customer_phone, countryOrTenant), {
       name: row.customer_name,
       source: 'lead',
       lastAt: row.created_at,
@@ -228,7 +258,8 @@ export function normalizeWhatsAppFetchEntries(rawItems = [], countryOrTenant) {
     if (isExcludedWhatsAppJid(jid)) continue;
     const phone = normalizeBulkPhone(
       jid.split('@')[0] || item?.phone || item?.number || '',
-      countryOrTenant
+      countryOrTenant,
+      { assumeInternational: true }
     );
     if (!phone) continue;
     const name = String(

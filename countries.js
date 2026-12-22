@@ -55,6 +55,26 @@ export const COUNTRIES = [
 
 const BY_CODE = new Map(COUNTRIES.map((c) => [c.code, c]));
 
+/** National significant number length [min, max] (digits after the country code, no trunk 0). */
+const NSN_LENGTHS = {
+  IN: [10, 10], JP: [9, 10], AU: [9, 9], NZ: [8, 10], SG: [8, 8], MY: [9, 10],
+  ID: [9, 12], TH: [8, 9], PH: [10, 10], VN: [9, 10], KR: [8, 10], CN: [10, 11],
+  HK: [8, 8], TW: [8, 9], AE: [8, 9], SA: [9, 9], QA: [8, 8], KW: [8, 8],
+  BH: [8, 8], OM: [8, 8], PK: [10, 10], BD: [10, 10], LK: [9, 9], NP: [8, 10],
+  GB: [9, 10], IE: [7, 9], US: [10, 10], CA: [10, 10], DE: [7, 11], FR: [9, 9],
+  NL: [9, 9], ES: [9, 9], IT: [6, 11], PT: [9, 9], CH: [9, 9], SE: [7, 9],
+  NO: [8, 8], DK: [8, 8], FI: [6, 10], PL: [9, 9], TR: [10, 10], IL: [8, 9],
+  ZA: [9, 9], NG: [8, 10], KE: [9, 9], EG: [9, 10], BR: [10, 11], MX: [10, 10],
+};
+const DEFAULT_NSN = [7, 10];
+const MIN_E164_DIGITS = 7;
+const MAX_E164_DIGITS = 15;
+
+/** Italy keeps its leading 0 after +39, so "(0)" is only a trunk prefix elsewhere. */
+const TRUNK_ZERO_DIALS = [...new Set(COUNTRIES.map((c) => c.dial.replace(/\D/g, '')))]
+  .filter((d) => d !== '39')
+  .sort((a, b) => b.length - a.length);
+
 export const WORKSPACE_TIMEZONES = [
   ...new Set([
     ...COUNTRIES.map((c) => c.timezone),
@@ -75,11 +95,14 @@ export function defaultCountry() {
 function enrich(country) {
   const c = country || defaultCountry();
   const dialDigits = String(c.dial || '+91').replace(/\D/g, '') || '91';
+  const [nsnMin, nsnMax] = NSN_LENGTHS[c.code || 'IN'] || DEFAULT_NSN;
   return {
     code: c.code || 'IN',
     name: c.name || 'India',
     dial: c.dial?.startsWith('+') ? c.dial : `+${dialDigits}`,
     dialDigits,
+    nsnMin,
+    nsnMax,
     timezone: c.timezone || 'Asia/Kolkata',
   };
 }
@@ -112,31 +135,90 @@ export function tenantPhoneContext(tenant) {
   return enrich(defaultCountry());
 }
 
-/** E.164 digits without +. Uses workspace dial for local / leading-zero numbers only. */
-export function normalizePhoneForCountry(raw, countryOrTenant) {
-  const ctx = countryOrTenant?.dialDigits
-    ? countryOrTenant
-    : tenantPhoneContext(countryOrTenant);
-  const dial = ctx.dialDigits || '91';
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return null;
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  if (digits.startsWith(dial) && digits.length >= dial.length + 6) {
-    if (digits.length > 15) return null;
-    return digits;
+function phoneContext(countryOrTenant) {
+  const ctx = countryOrTenant?.dialDigits ? countryOrTenant : tenantPhoneContext(countryOrTenant);
+  if (ctx.nsnMin && ctx.nsnMax) return ctx;
+  const [nsnMin, nsnMax] = NSN_LENGTHS[ctx.code] || DEFAULT_NSN;
+  return { ...ctx, nsnMin, nsnMax };
+}
+
+function stripTrunkZeroAfterDial(digits) {
+  for (const dial of TRUNK_ZERO_DIALS) {
+    if (digits.startsWith(`${dial}0`)) return `${dial}${digits.slice(dial.length + 1)}`;
   }
-  if (digits.startsWith('0')) digits = digits.replace(/^0+/, '');
-  if (!digits) return null;
-  if (digits.length <= 10) digits = `${dial}${digits}`;
-  if (digits.length < 8 || digits.length > 15) return null;
   return digits;
 }
 
-export function phoneVariantsForCountry(raw, countryOrTenant) {
-  const ctx = countryOrTenant?.dialDigits
-    ? countryOrTenant
-    : tenantPhoneContext(countryOrTenant);
-  const phone = normalizePhoneForCountry(raw, ctx);
+function validE164(digits) {
+  return digits.length >= MIN_E164_DIGITS && digits.length <= MAX_E164_DIGITS && !digits.startsWith('0')
+    ? digits
+    : null;
+}
+
+/**
+ * E.164 digits without +.
+ * - "+…" / "00…" (or assumeInternational for WhatsApp JIDs / already-normalized digits) are kept as-is.
+ * - Local numbers get the workspace dial code; a number only counts as "already has the dial code"
+ *   when its length matches an international number for that country.
+ */
+export function normalizePhoneForCountry(raw, countryOrTenant, { assumeInternational = false } = {}) {
+  const ctx = phoneContext(countryOrTenant);
+  const dial = ctx.dialDigits || '91';
+  const text = String(raw ?? '').trim();
+  let digits = text.replace(/\D/g, '');
+  if (!digits) return null;
+
+  let international = assumeInternational || text.startsWith('+') || text.includes('@');
+  if (!international && digits.startsWith('00')) {
+    digits = digits.slice(2);
+    international = true;
+  }
+  if (international) {
+    if (text.includes('@')) digits = String(text.split('@')[0].split(':')[0]).replace(/\D/g, '');
+    return validE164(stripTrunkZeroAfterDial(digits));
+  }
+
+  if (digits.startsWith('0')) {
+    const local = digits.replace(/^0+/, '');
+    if (!local) return null;
+    return validE164(`${dial}${local}`);
+  }
+
+  const { nsnMin, nsnMax } = ctx;
+  const intlMin = dial.length + nsnMin;
+  const intlMax = dial.length + nsnMax;
+  if (digits.startsWith(dial) && digits.length >= intlMin && digits.length <= intlMax) {
+    return validE164(digits);
+  }
+  if (digits.length <= nsnMax) {
+    const withDial = `${dial}${digits}`;
+    return withDial.length >= 8 ? validE164(withDial) : null;
+  }
+  return validE164(digits);
+}
+
+/**
+ * Re-normalize a phone that was stored by older code. Older normalization left local numbers that
+ * happened to start with the dial code (e.g. Indian 91xxxxxxxx) without the country code.
+ */
+export function normalizeStoredPhone(raw, countryOrTenant) {
+  const ctx = phoneContext(countryOrTenant);
+  const dial = ctx.dialDigits || '91';
+  const digits = String(raw ?? '').split('@')[0].split(':')[0].replace(/\D/g, '');
+  if (!digits) return null;
+  if (
+    digits.startsWith(dial) &&
+    digits.length >= ctx.nsnMin &&
+    digits.length < dial.length + ctx.nsnMin
+  ) {
+    return validE164(`${dial}${digits}`);
+  }
+  return validE164(digits);
+}
+
+export function phoneVariantsForCountry(raw, countryOrTenant, options = {}) {
+  const ctx = phoneContext(countryOrTenant);
+  const phone = normalizePhoneForCountry(raw, ctx, options);
   if (!phone) return [];
   const dial = ctx.dialDigits || '91';
   const variants = [phone];

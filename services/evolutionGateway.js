@@ -592,6 +592,25 @@ function asContactArray(data) {
   return [];
 }
 
+/** One findChats call against already-synced chats. Never throws; [] when offline or slow. */
+export async function listEvolutionChatJids(tenantId, { timeoutMs = 8000 } = {}) {
+  const id = String(tenantId || '');
+  if (!id || !isEvolutionEnabled() || !isEvolutionConnected(id)) return [];
+  const name = getEvolutionSession(id).instanceName;
+  try {
+    const data = await Promise.race([
+      request('post', `/chat/findChats/${encodeURIComponent(name)}`, {}),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('findChats timeout')), timeoutMs)),
+    ]);
+    return asContactArray(data)
+      .map((c) => String(c?.remoteJid || c?.id || c?.jid || ''))
+      .filter((jid) => jid.endsWith('@s.whatsapp.net') || jid.endsWith('@c.us'));
+  } catch (err) {
+    console.warn('Evolution findChats (bulk warm check) skipped:', String(err?.message || err).slice(0, 160));
+    return [];
+  }
+}
+
 export async function listEvolutionPhonebook(tenantId) {
   const id = String(tenantId || '');
   if (!id) {

@@ -20,6 +20,7 @@ import {
 import { getTenantWhatsAppSock, isTenantWhatsAppConnected } from './bulkSender.js';
 import { sendWithTyping, redactSecrets } from './whatsappSend.js';
 import { toUserJid } from './leadCapture.js';
+import { normalizeStoredPhone } from './countries.js';
 import {
   applyReminderTemplate,
   computeNextRemindAt,
@@ -129,7 +130,8 @@ async function processCycle(cycleRow) {
       dueDate: resolveReminderDueDate(account, live.due_date),
       period,
     });
-    const jid = toUserJid(account.phone, tenant);
+    const storedPhone = normalizeStoredPhone(account.phone, tenant);
+    const jid = storedPhone ? toUserJid(`${storedPhone}@s.whatsapp.net`) : null;
     if (!jid || !text) {
       await insertReminderSendLog({
         tenantId: loaded.tenant_id,

@@ -127,11 +127,15 @@ import {
   parseBulkPaste,
   mergeSavedContacts,
   normalizeWhatsAppFetchEntries,
+  BULK_SAMPLE_CSV,
 } from './bulkRecipients.js';
 import {
   startBulkJob,
   getBulkJob,
   stopBulkJob,
+  resumeBulkJob,
+  previewBulkCampaign,
+  getBulkOverview,
   MAX_BULK_RECIPIENTS,
   isTenantWhatsAppConnected,
 } from './bulkSender.js';
@@ -1146,15 +1150,37 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.get('/api/tenant/bulk', (req, res) => {
-    res.json({
-      ok: true,
-      enabled: true,
-      recipientsReady: true,
-      maxRecipients: MAX_BULK_RECIPIENTS,
-      connected: isTenantWhatsAppConnected(req.session.tenantId),
-      job: getBulkJob(req.session.tenantId),
-    });
+  app.get('/api/tenant/bulk', async (req, res) => {
+    try {
+      res.json({
+        ok: true,
+        enabled: true,
+        recipientsReady: true,
+        maxRecipients: MAX_BULK_RECIPIENTS,
+        connected: isTenantWhatsAppConnected(req.session.tenantId),
+        overview: await getBulkOverview(req.session.tenantId),
+        job: await getBulkJob(req.session.tenantId),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.get('/api/tenant/bulk/sample.csv', (_req, res) => {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="bulk-sample.csv"');
+    res.send(`\uFEFF${BULK_SAMPLE_CSV}`);
+  });
+
+  app.post('/api/tenant/bulk/preview', async (req, res) => {
+    try {
+      const preview = await previewBulkCampaign(req.session.tenantId, {
+        recipients: req.body?.recipients || [],
+      });
+      res.json({ ok: true, ...preview });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });
+    }
   });
 
   app.get('/api/tenant/bulk/whatsapp-numbers', async (req, res) => {
@@ -1221,23 +1247,36 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.post('/api/tenant/bulk/send', async (req, res) => {
     try {
-      const job = await startBulkJob(req.session.tenantId, {
+      const started = await startBulkJob(req.session.tenantId, {
         recipients: req.body?.recipients || [],
         template: req.body?.message || req.body?.template || '',
       });
-      res.json({ ok: true, job });
+      res.json({ ok: true, ...started });
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });
     }
   });
 
-  app.get('/api/tenant/bulk/status', (req, res) => {
-    const job = getBulkJob(req.session.tenantId);
-    res.json({
-      ok: true,
-      connected: isTenantWhatsAppConnected(req.session.tenantId),
-      job,
-    });
+  app.get('/api/tenant/bulk/status', async (req, res) => {
+    try {
+      res.json({
+        ok: true,
+        connected: isTenantWhatsAppConnected(req.session.tenantId),
+        overview: await getBulkOverview(req.session.tenantId),
+        job: await getBulkJob(req.session.tenantId),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || String(err) });
+    }
+  });
+
+  app.post('/api/tenant/bulk/resume', async (req, res) => {
+    try {
+      const job = await resumeBulkJob(req.session.tenantId);
+      res.json({ ok: true, job });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });
+    }
   });
 
   app.get('/api/tenant/bulk/history', async (req, res) => {
@@ -1249,9 +1288,9 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
     }
   });
 
-  app.post('/api/tenant/bulk/stop', (req, res) => {
+  app.post('/api/tenant/bulk/stop', async (req, res) => {
     try {
-      const job = stopBulkJob(req.session.tenantId);
+      const job = await stopBulkJob(req.session.tenantId);
       res.json({ ok: true, job });
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message || String(err) });

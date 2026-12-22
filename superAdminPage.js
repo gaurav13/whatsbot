@@ -315,7 +315,14 @@ export function superAdminDashboardHtml() {
             '<label>Used</label><input class="mini used" type="number" min="0" value="' + t.tokens_used + '" /></div>' +
             '<div class="field-row"><label>Msg</label><input class="mini msg-quota" type="number" min="0" value="' + (t.message_quota || 0) + '" />' +
             '<label>Used</label><input class="mini msg-used" type="number" min="0" value="' + (t.messages_used || 0) + '" /></div>' +
-            '<div class="email">Left ' + t.remaining + ' tok · ' + (t.messages_remaining || 0) + ' msg</div></div>' +
+            '<div class="email">Left ' + t.remaining + ' tok · ' + (t.messages_remaining || 0) + ' msg</div>' +
+            '<div class="field-row" title="Bulk daily caps: warm (has chatted before, recommended 40–50) and cold (new numbers, recommended 10)">' +
+            '<label>Warm/d</label><input class="mini bulk-warm" type="number" min="0" max="50" value="' + (t.warm_daily_limit ?? 45) + '" />' +
+            '<label>Cold/d</label><input class="mini bulk-cold" type="number" min="0" max="20" value="' + (t.cold_daily_limit ?? 10) + '" /></div>' +
+            '<div class="field-row" title="Bulk send window (local hours in the workspace timezone) and cool-down days before the same number can be bulk-messaged again">' +
+            '<label>Window</label><input class="mini bulk-win-start" type="number" min="0" max="23" style="width:56px" value="' + (t.bulk_window_start_hour ?? 10) + '" />' +
+            '<input class="mini bulk-win-end" type="number" min="1" max="24" style="width:56px" value="' + (t.bulk_window_end_hour ?? 18) + '" />' +
+            '<label>Cool-down</label><input class="mini bulk-cooldown" type="number" min="0" max="365" style="width:56px" value="' + (t.bulk_cooldown_days ?? 7) + '" /></div></div>' +
             '<div><span class="col-label">Plan</span>' + acct +
             (featsOn ? '<br>' + badge(featsOn + ' feature' + (featsOn === 1 ? '' : 's') + ' on', 'ok') : '') +
             '<input class="expires" type="datetime-local" value="' + expiresVal + '" style="margin-top:6px" />' +
@@ -381,7 +388,12 @@ export function superAdminDashboardHtml() {
               ai_model: card.querySelector('.ai-model').value,
               custom_api_key: card.querySelector('.ai-key').value,
               country: card.querySelector('.tenant-country') && card.querySelector('.tenant-country').value,
-              timezone: card.querySelector('.tenant-tz') && card.querySelector('.tenant-tz').value
+              timezone: card.querySelector('.tenant-tz') && card.querySelector('.tenant-tz').value,
+              warm_daily_limit: Number(card.querySelector('.bulk-warm').value),
+              cold_daily_limit: Number(card.querySelector('.bulk-cold').value),
+              bulk_window_start_hour: Number(card.querySelector('.bulk-win-start').value),
+              bulk_window_end_hour: Number(card.querySelector('.bulk-win-end').value),
+              bulk_cooldown_days: Number(card.querySelector('.bulk-cooldown').value)
             })
           });
         } else if (act === 'renew') {
