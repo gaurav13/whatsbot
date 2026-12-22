@@ -12,6 +12,34 @@ export const BUSINESS_CATEGORIES = [
   { id: 'general', label: 'Other / General Business' },
 ];
 
+export const PLAN_PACKAGES = [
+  {
+    id: 'trial',
+    shortLabel: 'Starter (Trial)',
+    label: 'Starter — 7 days free trial (50 messages, no setup fee)',
+    summary: '7-day free trial with 50 messages included. No setup fee or card required to start.',
+  },
+  {
+    id: 'growth',
+    shortLabel: 'Growth',
+    label: 'Growth — ₹999/mo + ₹5,000 one-time setup (1,000 messages/mo)',
+    summary: '1,000 messages/month at ₹999/mo, plus a one-time ₹5,000 setup & installation fee at initial onboarding.',
+  },
+  {
+    id: 'business',
+    shortLabel: 'Business',
+    label: 'Business — ₹2,499/mo + ₹5,000 one-time setup (4,000 messages/mo)',
+    summary: '4,000 messages/month at ₹2,499/mo (custom limits available), plus a one-time ₹5,000 setup & installation fee at initial onboarding.',
+  },
+];
+
+export function normalizePlanPackage(value) {
+  const id = String(value || '').trim().toLowerCase();
+  if (id === 'starter') return 'trial';
+  if (PLAN_PACKAGES.some((p) => p.id === id)) return id;
+  return 'trial';
+}
+
 export function normalizeBusinessCategory(value) {
   const id = String(value || '').trim();
   if (BUSINESS_CATEGORIES.some((c) => c.id === id)) return id;

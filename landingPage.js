@@ -551,7 +551,7 @@ export function landingPageHtml() {
             <li>30-minute human takeover</li>
             <li>50 messages included during the 7-day trial</li>
           </ul>
-          <a class="btn btn-ghost" href="/register">Start 7-day trial</a>
+          <a class="btn btn-ghost" href="/register?plan=trial">Start 7-day trial</a>
         </article>
         <article class="card plan featured">
           <span class="pop">Most popular</span>
@@ -568,7 +568,7 @@ export function landingPageHtml() {
             <li>Priority Automatic Failover Protection</li>
             <li>Owner lead alerts</li>
           </ul>
-          <a class="btn btn-wa" href="/register">Choose Growth</a>
+          <a class="btn btn-wa" href="/register?plan=growth">Choose Growth</a>
         </article>
         <article class="card plan">
           <h3>Business</h3>
@@ -582,7 +582,7 @@ export function landingPageHtml() {
             <li>Full Multi-Engine Backup across every chat</li>
             <li>CRM-style lead export &amp; dedicated first-time setup/onboarding</li>
           </ul>
-          <a class="btn btn-dark" href="/register">Talk to us · register</a>
+          <a class="btn btn-dark" href="/register?plan=business">Talk to us · register</a>
         </article>
       </div>
       <p class="pricing-note">The ₹5,000 setup &amp; installation fee is charged once at initial onboarding for paid plans and does not recur monthly.</p>

@@ -457,7 +457,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
 
   app.get('/register', (req, res) => {
     if (req.session?.tenantId) return res.redirect('/dashboard');
-    res.type('html').send(tenantRegisterPage());
+    res.type('html').send(tenantRegisterPage('', req.query?.plan));
   });
 
   function registerPayload(body = {}) {
@@ -470,6 +470,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       businessType: body.business_type,
       country: body.country,
       timezone: body.timezone,
+      plan: body.plan || body.requested_plan,
     };
   }
 
@@ -492,7 +493,7 @@ export function startKnowledgeServer(port = Number(process.env.PORT) || 3000) {
       req.session.tenantPhone = tenant.phone;
       return res.redirect('/dashboard');
     } catch (err) {
-      return res.status(400).type('html').send(tenantRegisterPage(registerErrorMessage(err)));
+      return res.status(400).type('html').send(tenantRegisterPage(registerErrorMessage(err), req.body?.plan));
     }
   });
 

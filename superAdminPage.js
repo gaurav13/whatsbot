@@ -324,6 +324,14 @@ export function superAdminDashboardHtml() {
             '<input class="mini bulk-win-end" type="number" min="1" max="24" style="width:56px" value="' + (t.bulk_window_end_hour ?? 18) + '" />' +
             '<label>Cool-down</label><input class="mini bulk-cooldown" type="number" min="0" max="365" style="width:56px" value="' + (t.bulk_cooldown_days ?? 7) + '" /></div></div>' +
             '<div><span class="col-label">Plan</span>' + acct +
+            '<br>' + badge(
+              t.requested_plan === 'business'
+                ? 'Business (₹2,499)'
+                : t.requested_plan === 'growth'
+                  ? 'Growth (₹999)'
+                  : 'Starter (Trial)',
+              t.requested_plan === 'business' || t.requested_plan === 'growth' ? 'byok' : 'warn'
+            ) +
             (featsOn ? '<br>' + badge(featsOn + ' feature' + (featsOn === 1 ? '' : 's') + ' on', 'ok') : '') +
             '<input class="expires" type="datetime-local" value="' + expiresVal + '" style="margin-top:6px" />' +
             '<div class="email">Reset ' + resetLabel + '</div></div>' +

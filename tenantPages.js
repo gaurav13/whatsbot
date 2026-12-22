@@ -1,5 +1,5 @@
 import { TENANT_AI_PROVIDERS, TENANT_KEY_PROVIDERS, MODEL_CATALOG } from './aiConfigStore.js';
-import { BUSINESS_CATEGORIES } from './tenantCatalog.js';
+import { BUSINESS_CATEGORIES, PLAN_PACKAGES, normalizePlanPackage } from './tenantCatalog.js';
 import { COUNTRIES, WORKSPACE_TIMEZONES } from './countries.js';
 import { SLIM_SCROLLBAR_CSS } from './uiScrollbar.js';
 
@@ -161,8 +161,10 @@ export function tenantLoginPage(errorMessage = '') {
   );
 }
 
-export function tenantRegisterPage(errorMessage = '') {
+export function tenantRegisterPage(errorMessage = '', selectedPlan = 'trial') {
   const error = errorMessage ? `<div class="error">${escapeHtml(errorMessage)}</div>` : '';
+  const initialPlan = normalizePlanPackage(selectedPlan);
+  const initialPlanMeta = PLAN_PACKAGES.find((p) => p.id === initialPlan) || PLAN_PACKAGES[0];
   return shell(
     'Register — WBOT',
     `<div class="wrap narrow"><div class="card">
@@ -199,6 +201,16 @@ export function tenantRegisterPage(errorMessage = '') {
               `<option value="${escapeHtml(c.id)}"${c.id === 'general' ? ' selected' : ''}>${escapeHtml(c.label)}</option>`
           ).join('')}
         </select>
+        <label>Plan / Package</label>
+        <select name="plan" id="regPlan" required>
+          ${PLAN_PACKAGES.map(
+            (p) =>
+              `<option value="${escapeHtml(p.id)}" data-summary="${escapeHtml(p.summary)}"${
+                p.id === initialPlan ? ' selected' : ''
+              }>${escapeHtml(p.label)}</option>`
+          ).join('')}
+        </select>
+        <p class="meta" id="regPlanHint">${escapeHtml(initialPlanMeta.summary)}</p>
         <div class="row"><button type="submit">Create account</button></div>
       </form>
       <p class="meta" style="margin-top:14px">Already have an account? <a href="/login"><strong>Login</strong></a> · <a href="/">← Home</a></p>
@@ -221,6 +233,22 @@ export function tenantRegisterPage(errorMessage = '') {
         }
         sel.onchange = sync;
         sync();
+
+        var planSel = document.getElementById('regPlan');
+        var planHint = document.getElementById('regPlanHint');
+        function syncPlan() {
+          var opt = planSel.options[planSel.selectedIndex];
+          if (opt && planHint) planHint.textContent = opt.getAttribute('data-summary') || '';
+        }
+        try {
+          var qPlan = (new URLSearchParams(window.location.search).get('plan') || '').trim().toLowerCase();
+          if (qPlan === 'starter') qPlan = 'trial';
+          if (qPlan === 'trial' || qPlan === 'growth' || qPlan === 'business') {
+            planSel.value = qPlan;
+          }
+        } catch (e) {}
+        planSel.onchange = syncPlan;
+        syncPlan();
       })();
     </script>`
   );

@@ -14,6 +14,7 @@ import {
   businessTypeFromCategory,
   assertValidPhone,
   normalizeOptionalEmail,
+  normalizePlanPackage,
 } from './tenantCatalog.js';
 import {
   resolveCountry,
@@ -345,6 +346,7 @@ async function initDatabaseOnce() {
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_window_start_hour INTEGER NOT NULL DEFAULT 10;`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_window_end_hour INTEGER NOT NULL DEFAULT 18;`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS bulk_cooldown_days INTEGER NOT NULL DEFAULT 7;`);
+  await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS requested_plan TEXT NOT NULL DEFAULT 'trial';`);
   await ddlQuery(pool, `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN;`);
   await ddlQuery(pool, `
     UPDATE tenants
@@ -1172,6 +1174,7 @@ function publicTenant(row) {
     country: row.country || 'IN',
     dial_code: row.dial_code || '+91',
     timezone: row.timezone || 'Asia/Kolkata',
+    requested_plan: normalizePlanPackage(row.requested_plan),
     ...bulkSettingsFromRow(row),
     quota_reset_at: row.quota_reset_at || null,
     plan_expires_at: row.plan_expires_at || null,
@@ -1274,6 +1277,7 @@ export async function createTenant({
   isPlatform = false,
   country = null,
   timezone = null,
+  plan = 'trial',
 }) {
   const pool = await getPool();
   if (!pool) throw new Error('Database is not configured');
@@ -1292,12 +1296,13 @@ export async function createTenant({
     businessCategory || (businessType === 'real_estate' ? 'real_estate' : 'general')
   );
   const type = businessTypeFromCategory(category);
+  const requestedPlan = normalizePlanPackage(plan);
 
   const result = await pool.query(
     `
     INSERT INTO tenants
-      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, setup_ai_enabled, leads_enabled, country, dial_code, timezone, quota_reset_at, plan_expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, $12, FALSE, $13, $14, $15, $16, $17, NOW(), $18)
+      (email, phone, password_hash, business_name, business_type, business_category, gemini_api_key, groq_api_key, token_quota, is_platform, is_active, whatsapp_enabled, bulk_enabled, whatsapp_fetch_enabled, bot_mute_enabled, reminders_enabled, setup_ai_enabled, leads_enabled, country, dial_code, timezone, requested_plan, quota_reset_at, plan_expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE, $11, FALSE, FALSE, $12, FALSE, $13, $14, $15, $16, $17, $18, NOW(), $19)
     RETURNING *;
     `,
     [
@@ -1318,6 +1323,7 @@ export async function createTenant({
       geo.code,
       geo.dial,
       tz,
+      requestedPlan,
       Boolean(isPlatform) ? null : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
     ]
   );
@@ -1636,6 +1642,7 @@ export async function listTenantsAdmin() {
       country: row.country || 'IN',
       dial_code: row.dial_code || '+91',
       timezone: row.timezone || 'Asia/Kolkata',
+      requested_plan: normalizePlanPackage(row.requested_plan),
       ...bulkSettingsFromRow(row),
       quota_reset_at: row.quota_reset_at || null,
       plan_expires_at: row.plan_expires_at || null,
