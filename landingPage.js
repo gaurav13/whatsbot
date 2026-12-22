@@ -478,10 +478,10 @@ export function landingPageHtml() {
         <p class="sub">Register now. WhatsApp QR stays pending until an admin activates the number — so inboxes stay controlled.</p>
       </div>
       <div class="steps">
-        <div class="card step"><div class="n">1</div><h3>Create workspace</h3><p class="sub" style="margin:0">Phone + password. Default 1,000 WhatsApp messages / month and managed usage credits.</p></div>
-        <div class="card step"><div class="n">2</div><h3>Paste knowledge</h3><p class="sub" style="margin:0">Business description, menus, and optional credentials. Clear one slot without wiping the others.</p></div>
+        <div class="card step"><div class="n">1</div><h3>Create workspace</h3><p class="sub" style="margin:0">Phone + password, workspace country &amp; timezone, and your starter trial or paid plan.</p></div>
+        <div class="card step"><div class="n">2</div><h3>Install &amp; activate</h3><p class="sub" style="margin:0">Our development team installs and activates your system, configuring your workspace, knowledge base, and limits.</p></div>
         <div class="card step"><div class="n">3</div><h3>Scan QR</h3><p class="sub" style="margin:0">One linked WhatsApp per tenant. Admin activates linking so you don’t expose QR by accident.</p></div>
-        <div class="card step"><div class="n">4</div><h3>Go live</h3><p class="sub" style="margin:0">AI replies, 30-min takeover, then unlock reminders and outreach when your plan is enabled.</p></div>
+        <div class="card step"><div class="n">4</div><h3>Go live</h3><p class="sub" style="margin:0">AI replies, 30-min human takeover, and reminders or outreach once enabled on your plan.</p></div>
       </div>
     </div>
   </section>
