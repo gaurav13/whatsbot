@@ -71,6 +71,9 @@ export function landingPageHtml() {
     .nav-links a { text-decoration: none; color: var(--muted); font-size: .92rem; font-weight: 600; white-space: nowrap; }
     .nav-links a:hover { color: var(--ink); }
     .nav-login { text-decoration: none; color: var(--ink); font-size: .9rem; font-weight: 700; padding: 8px 10px; white-space: nowrap; }
+    .nav-signup { color: #047857; }
+    .nav-signup:hover { color: #065f46; }
+    .nav-links a.nav-menu-signup { display: none; }
     .cta-short { display: none; }
     .menu-btn {
       display: none; width: 38px; height: 38px; padding: 0; margin: 0;
@@ -300,6 +303,8 @@ export function landingPageHtml() {
       .nav-links a { padding: 11px 12px; border-radius: 12px; font-size: .92rem; }
       .nav-links a:hover { background: #f3f6fb; }
       .nav-links.open { display: flex; }
+      .nav-signup { display: none; }
+      .nav-links a.nav-menu-signup { display: block; color: #047857; font-weight: 700; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; margin-top: 4px; }
       .hero { padding: 16px 0 10px; }
       .hero-grid { gap: 18px; }
       .kicker { font-size: .72rem; padding: 5px 10px; max-width: 100%; overflow-wrap: anywhere; }
@@ -375,8 +380,10 @@ export function landingPageHtml() {
           <a href="#how">Setup</a>
           <a href="#pricing">Pricing</a>
           <a href="#faq">FAQ</a>
+          <a class="nav-menu-signup" href="/register">Sign up</a>
         </nav>
         <a class="nav-login" href="/login">Login</a>
+        <a class="nav-login nav-signup" href="/register">Sign up</a>
         <a class="btn btn-wa nav-cta" href="/register"><span class="cta-full">Start 7-day trial</span><span class="cta-short">Start trial</span></a>
         <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false">
           <svg viewBox="0 0 18 14" aria-hidden="true" focusable="false">

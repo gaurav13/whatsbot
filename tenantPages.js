@@ -155,7 +155,8 @@ export function tenantLoginPage(errorMessage = '') {
         <label>Password</label><input name="password" type="password" required />
         <div class="row"><button type="submit">Sign in</button></div>
       </form>
-      <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · New client? <a href="/register">Create an account</a><br/>Platform operator? <a href="/operator">Operator login</a></p>
+      <p class="meta" style="margin-top:14px">New to wbot? <a href="/register"><strong>Sign up / Create account</strong></a></p>
+      <p class="meta" style="margin-top:6px"><a href="/">← Home</a> · Platform operator? <a href="/operator">Operator login</a></p>
     </div></div>`
   );
 }
@@ -200,7 +201,7 @@ export function tenantRegisterPage(errorMessage = '') {
         </select>
         <div class="row"><button type="submit">Create account</button></div>
       </form>
-      <p class="meta" style="margin-top:14px"><a href="/">← Home</a> · Already registered? <a href="/login">Sign in</a></p>
+      <p class="meta" style="margin-top:14px">Already have an account? <a href="/login"><strong>Login</strong></a> · <a href="/">← Home</a></p>
     </div></div>
     <script>
       (function () {
