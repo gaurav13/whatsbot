@@ -215,6 +215,8 @@ export function landingPageHtml() {
     }
     .price small { font-size: .82rem; color: var(--muted); font-weight: 600; display: inline; font-variant-numeric: tabular-nums; }
     .trial { font-size: .82rem; color: #047857; font-weight: 700; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+    .setup-fee { font-size: .82rem; color: var(--muted); font-weight: 600; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+    .pricing-note { font-size: .84rem; color: var(--muted); margin: 18px auto 0; max-width: 640px; line-height: 1.5; }
     .plan ul {
       list-style: none; margin: 12px 0 18px; padding: 0; color: var(--muted);
       text-align: left; flex: 1 1 auto;
@@ -549,8 +551,10 @@ export function landingPageHtml() {
           <h3>Growth</h3>
           <p class="sub" style="margin:0">Active shops &amp; agencies</p>
           <div class="price" data-plan="growth">₹999 <small>/ mo</small></div>
+          <p class="setup-fee">+ ₹5,000 one-time setup &amp; installation fee</p>
           <ul>
             <li>Everything in Starter, billed monthly</li>
+            <li>First-time workspace setup &amp; guided onboarding</li>
             <li>1,000 messages / month included</li>
             <li>Recurring &amp; Udhaar reminders with due dates</li>
             <li>Throttled B2B outreach campaigns</li>
@@ -563,16 +567,18 @@ export function landingPageHtml() {
           <h3>Business</h3>
           <p class="sub" style="margin:0">Multi-number teams</p>
           <div class="price" data-plan="business">₹2,499 <small>/ mo</small></div>
+          <p class="setup-fee">+ ₹5,000 one-time setup &amp; installation fee</p>
           <ul>
             <li>Multiple workspaces / WhatsApp sessions</li>
             <li>4,000 messages / month included</li>
             <li>Custom message limits available — raise monthly capacity as the business grows, with pricing adjusted to match</li>
             <li>Full Multi-Engine Backup across every chat</li>
-            <li>CRM-style lead export &amp; dedicated onboarding</li>
+            <li>CRM-style lead export &amp; dedicated first-time setup/onboarding</li>
           </ul>
           <a class="btn btn-dark" href="/register">Talk to us · register</a>
         </article>
       </div>
+      <p class="pricing-note">The ₹5,000 setup &amp; installation fee is charged once at initial onboarding for paid plans and does not recur monthly.</p>
     </div>
   </section>
 
