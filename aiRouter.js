@@ -8,6 +8,7 @@ import {
   normalizeAiProvider,
   DEFAULT_MODEL_BY_PROVIDER,
   AI_FALLBACK_ORDER,
+  resolveModelId,
 } from './aiConfigStore.js';
 import { redactSecrets } from './whatsappSend.js';
 import {
@@ -79,6 +80,11 @@ function inspectAiError(err) {
     /api key.*(invalid|not found|revoked)|invalid api key|authentication fails|permission_denied|permission denied|unauthenticated|401|403/.test(
       combined
     );
+  const badRequest =
+    !invalidKey &&
+    (nestedStatus === 400 ||
+      status === 400 ||
+      /invalid_argument|bad request/.test(combined));
   const quota =
     nestedStatus === 429 ||
     status === 429 ||
@@ -99,38 +105,43 @@ function inspectAiError(err) {
 
   let kind = 'error';
   if (invalidKey) kind = 'invalid_key';
+  else if (badRequest) kind = 'bad_request';
   else if (notFound) kind = 'not_found';
   else if (quota) kind = 'quota';
   else if (unavailable) kind = 'unavailable';
   else if (timeout) kind = 'timeout';
 
   const retryHint = String(nested?.message || text).match(/retry in [^.\n]+/i)?.[0] || '';
+  const cleanMessage = redactSecrets(
+    String(nested?.message || err?.error?.message || err?.message || 'AI request failed')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260)
+  );
+  const httpStatus = nestedStatus || status || null;
 
   return {
     kind,
-    status: nestedStatus || status || null,
+    status: httpStatus,
+    message: cleanMessage,
     retryable: kind !== 'invalid_key',
+    shouldSkipKey: kind !== 'bad_request',
     skipMs:
-      kind === 'invalid_key'
-        ? 6 * 60 * 60 * 1000
-        : kind === 'not_found'
-          ? 10 * 60 * 1000
-          : kind === 'quota'
-            ? 30 * 60 * 1000
-            : kind === 'unavailable'
-              ? 45 * 1000
-              : kind === 'timeout'
-                ? 20 * 1000
-                : 15 * 1000,
+      kind === 'bad_request'
+        ? 0
+        : kind === 'invalid_key'
+          ? 6 * 60 * 60 * 1000
+          : kind === 'not_found'
+            ? 10 * 60 * 1000
+            : kind === 'quota'
+              ? 30 * 60 * 1000
+              : kind === 'unavailable'
+                ? 45 * 1000
+                : kind === 'timeout'
+                  ? 20 * 1000
+                  : 15 * 1000,
     summary: redactSecrets(
-      [
-        kind,
-        nestedStatus || status || '',
-        retryHint,
-        String(nested?.status || nested?.message || err?.message || 'AI request failed')
-          .replace(/\s+/g, ' ')
-          .slice(0, 220),
-      ]
+      [kind, httpStatus || '', retryHint, cleanMessage]
         .filter(Boolean)
         .join(' · ')
     ),
@@ -138,6 +149,7 @@ function inspectAiError(err) {
 }
 
 function markCandidateSkipped(candidate, info) {
+  if (info?.shouldSkipKey === false || !info?.skipMs) return;
   const fp = keyFingerprint(candidate.model.provider, candidate.apiKey);
   const until = Date.now() + (info.skipMs || 15_000);
   skippedCandidates.set(fp, {
@@ -175,7 +187,7 @@ export function listAiSkipWarnings() {
     }));
 }
 
-const GEMINI_TIMEOUT_MS = 8_000;
+const GEMINI_TIMEOUT_MS = 20_000;
 const GROQ_TIMEOUT_MS = 15_000;
 
 async function withTimeout(promise, ms, label) {
@@ -212,8 +224,9 @@ async function callOpenAiCompatible({
     maxRetries: 0,
   });
 
+  const resolvedId = resolveModelId(model.id) || model.id;
   const completion = await client.chat.completions.create({
-    model: model.id,
+    model: resolvedId,
     messages: [
       { role: 'system', content: systemInstruction },
       { role: 'user', content: userQuery },
@@ -223,7 +236,7 @@ async function callOpenAiCompatible({
 
   const text = (completion.choices?.[0]?.message?.content || '').trim();
   if (!text) {
-    const empty = new Error(`${model.provider}/${model.id} returned an empty response`);
+    const empty = new Error(`${model.provider}/${resolvedId} returned an empty response`);
     empty.code = 'empty_response';
     throw empty;
   }
@@ -231,7 +244,7 @@ async function callOpenAiCompatible({
   return {
     text,
     usage: extractOpenAiUsage(completion),
-    modelId: model.id,
+    modelId: resolvedId,
   };
 }
 
@@ -265,7 +278,7 @@ async function callAnthropic({ apiKey, model, systemInstruction, userQuery }) {
 
 async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
   requireKey('gemini', apiKey);
-  const modelId = model.id;
+  const modelId = resolveModelId(model.id) || DEFAULT_MODEL_BY_PROVIDER.gemini;
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: { timeout: GEMINI_TIMEOUT_MS },
@@ -288,7 +301,7 @@ async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
   } catch (err) {
     const info = inspectAiError(err);
     console.warn(
-      `⚠️ Gemini ${modelId} failed (${info.summary}) key=${maskKeyTail(apiKey)} — skipping remaining Gemini models, next provider`
+      `⚠️ AI error provider=gemini model=${modelId} status=${info.status || 'n/a'} key=${maskKeyTail(apiKey)} error=${info.message}`
     );
     throw err;
   }
@@ -466,11 +479,11 @@ export function describeTenantAi(tenantRow) {
 
 function modelForTenant(tenantRow, master) {
   let provider = normalizeAiProvider(tenantRow?.ai_provider);
-  let modelId = String(tenantRow?.ai_model || '').trim();
+  let modelId = resolveModelId(tenantRow?.ai_model);
 
   if (provider === 'master') {
     provider = master.model?.provider || 'deepseek';
-    if (!modelId) modelId = master.model?.id || DEFAULT_MODEL_BY_PROVIDER.deepseek;
+    if (!modelId) modelId = resolveModelId(master.model?.id) || DEFAULT_MODEL_BY_PROVIDER.deepseek;
   }
 
   return (
@@ -603,7 +616,7 @@ export async function generateAiReply(userQuery, systemInstruction, options = {}
       markCandidateSkipped(candidate, info);
       const next = candidates[i + 1];
       console.warn(
-        `⚠️ Skip ${model.provider}/${model.id} ${billingSource || ''} key=${maskKeyTail(apiKey)}: ${info.summary}` +
+        `⚠️ AI fallback provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} status=${info.status || 'n/a'} key=${maskKeyTail(apiKey)} error=${info.message}` +
           (next ? ` → trying ${next.model.provider}/${next.model.id} key=${maskKeyTail(next.apiKey)}` : ' (no further keys)')
       );
       if (!next) break;

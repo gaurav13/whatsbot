@@ -32,27 +32,21 @@ export const MODEL_CATALOG = [
     tier: 'budget',
   },
   {
+    id: 'gemini-2.5-flash',
+    provider: 'gemini',
+    label: 'Google Gemini 2.5 Flash',
+    tier: 'budget',
+  },
+  {
     id: 'gemini-3-flash-preview',
     provider: 'gemini',
     label: 'Google Gemini 3 Flash Preview',
     tier: 'budget',
   },
   {
-    id: 'gemini-3.8-flash',
-    provider: 'gemini',
-    label: 'Google Gemini 3.8 Flash',
-    tier: 'budget',
-  },
-  {
     id: 'llama-3.1-8b-instant',
     provider: 'groq',
     label: 'Groq Llama 3.1 8B Instant',
-    tier: 'budget',
-  },
-  {
-    id: 'llama-3.3-70b-versatile',
-    provider: 'groq',
-    label: 'Groq Llama 3.3 70B',
     tier: 'budget',
   },
   {
@@ -99,11 +93,24 @@ export const TENANT_KEY_PROVIDERS = TENANT_AI_PROVIDERS.filter((p) => p.id !== '
 export const AI_FALLBACK_ORDER = ['groq', 'deepseek', 'gemini', 'anthropic'];
 
 export const DEFAULT_MODEL_BY_PROVIDER = {
-  deepseek: 'deepseek-chat',
-  groq: 'llama-3.3-70b-versatile',
-  gemini: 'gemini-2.5-flash-lite',
-  anthropic: 'claude-3-5-sonnet-latest',
+  deepseek: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+  groq: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
+  gemini: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
+  anthropic: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest',
 };
+
+/** Map deprecated or invalid model IDs to supported defaults. */
+export const MODEL_ALIASES = {
+  'gemini-3.8-flash': DEFAULT_MODEL_BY_PROVIDER.gemini,
+  'llama-3.3-70b-versatile': DEFAULT_MODEL_BY_PROVIDER.groq,
+  'groq/llama-3.3-70b-versatile': DEFAULT_MODEL_BY_PROVIDER.groq,
+};
+
+export function resolveModelId(modelId) {
+  const raw = String(modelId || '').trim();
+  if (!raw) return '';
+  return MODEL_ALIASES[raw] || raw;
+}
 
 export function normalizeAiProvider(value) {
   const v = String(value || '').toLowerCase().trim();
@@ -230,8 +237,10 @@ export function setActiveModel(modelId) {
 
 export function getActiveModelInfo() {
   const cfg = loadAiConfig();
+  const activeId = resolveModelId(cfg.activeModel);
   const model =
-    MODEL_CATALOG.find((m) => m.id === cfg.activeModel) ||
+    MODEL_CATALOG.find((m) => m.id === activeId) ||
+    MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER.gemini) ||
     MODEL_CATALOG.find((m) => m.id === 'gemini-2.5-flash-lite');
   const providerCfg = cfg.providers[model.provider] || {};
   return {
