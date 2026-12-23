@@ -257,28 +257,36 @@ export async function sendText(instanceName, number, text) {
   );
 }
 
-export async function sendPresence(instanceName, number, presence = 'composing', delayMs = 1200) {
+/**
+ * Evolution v2 expects a flat body: { number, presence, delay }.
+ * Some older builds want { number, options: { delay, presence, number } }.
+ * For composing, `delay` is how long Evolution holds the typing indicator
+ * before it auto-sends `paused` and returns (the HTTP call blocks).
+ */
+export async function sendPresence(instanceName, number, presence = 'composing', delayMs) {
   const digits = String(number).replace(/\D/g, '');
-  const delay = Math.max(0, Number(delayMs) || 0);
-  const payload = {
-    number: digits,
-    delay,
-    presence,
-    options: {
-      delay,
-      presence,
-      number: digits,
-    },
-  };
+  if (!digits) throw new Error('Invalid WhatsApp number for presence');
+  const resolvedDelay =
+    delayMs != null && delayMs !== ''
+      ? Number(delayMs)
+      : presence === 'composing'
+        ? 1200
+        : 0;
+  const delay = Math.max(0, Number.isFinite(resolvedDelay) ? resolvedDelay : 0);
+  const path = `/chat/sendPresence/${encodeURIComponent(instanceName)}`;
+  const flat = { number: digits, delay, presence };
   try {
-    return await request('post', `/chat/sendPresence/${encodeURIComponent(instanceName)}`, payload);
-  } catch {
-    // Older Evolution builds only accept the flat body.
-    return request('post', `/chat/sendPresence/${encodeURIComponent(instanceName)}`, {
-      number: digits,
-      delay,
-      presence,
-    });
+    return await request('post', path, flat);
+  } catch (flatErr) {
+    // Legacy / docs-shaped body used by some Evolution builds.
+    try {
+      return await request('post', path, {
+        number: digits,
+        options: { delay, presence, number: digits },
+      });
+    } catch {
+      throw flatErr;
+    }
   }
 }
 
@@ -385,8 +393,10 @@ export function getEvolutionSock(tenantId) {
           presence,
           presence === 'composing' ? 1200 : 0
         );
-      } catch {
-        // presence is best-effort
+      } catch (err) {
+        console.warn(
+          `⚠️ Evolution presence (${presence}) failed: ${String(err?.message || err).slice(0, 200)}`
+        );
       }
     },
     async sendMessage(jid, content) {

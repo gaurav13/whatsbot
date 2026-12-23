@@ -1,4 +1,11 @@
-import { isEvolutionEnabled, sendWhatsAppContent, sendPresence, jidToNumber, instanceNameForTenant } from './services/evolutionGateway.js';
+import {
+  isEvolutionEnabled,
+  isEvolutionConnected,
+  sendWhatsAppContent,
+  sendPresence,
+  jidToNumber,
+  instanceNameForTenant,
+} from './services/evolutionGateway.js';
 
 const lastInboundAt = new Map();
 const RATE_MIN_MS = 3500;
@@ -7,11 +14,21 @@ const botSendDepth = new Map();
 /** JID → timestamp while a bot send's webhook echo may still arrive (ID mismatch). */
 const botEchoUntil = new Map();
 const BOT_ECHO_MS = 4_000;
+const DISCONNECTED_TYPING_MS = 200;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function typingDelayMs() {
   return 1500 + Math.floor(Math.random() * 501);
+}
+
+function isEvolutionSock(sock) {
+  return Boolean(sock?.__evolution || (isEvolutionEnabled() && sock?.tenantId));
+}
+
+function sessionLooksConnected(sock) {
+  if (isEvolutionSock(sock)) return isEvolutionConnected(sock.tenantId);
+  return Boolean(sock?.user?.id);
 }
 
 function collectOutboundIds(sent) {
@@ -110,33 +127,65 @@ export function wrapSocketSend(sock) {
   return sock;
 }
 
+/**
+ * Show WhatsApp "typing…" before an outbound reply, then send.
+ * Evolution's sendPresence(composing, delay) blocks for `delay`, holds the
+ * indicator, then auto-pauses — so we must NOT sleep again afterward or the
+ * dots disappear before the message leaves. Presence failures never block delivery.
+ */
 export async function withComposing(sock, jid, sendFn) {
   const typingMs = typingDelayMs();
-  try {
-    if (sock?.__evolution || (isEvolutionEnabled() && sock?.tenantId)) {
-      const id = sock.tenantId;
-      await sendPresence(instanceNameForTenant(id), jidToNumber(jid), 'composing', typingMs);
-    } else {
-      await sock.presenceSubscribe(jid);
-      await sock.sendPresenceUpdate('composing', jid);
-    }
-  } catch {
-    // Presence is best-effort — never block the actual reply.
-  }
+  const evo = isEvolutionSock(sock);
+  const connected = sessionLooksConnected(sock);
+  /** Evolution already auto-paused after a successful composing call. */
+  let evolutionHeldTyping = false;
+  let baileysComposing = false;
 
-  await sleep(typingMs);
+  if (!connected) {
+    await sleep(DISCONNECTED_TYPING_MS);
+  } else {
+    try {
+      if (evo) {
+        await sendPresence(
+          instanceNameForTenant(sock.tenantId),
+          jidToNumber(jid),
+          'composing',
+          typingMs
+        );
+        evolutionHeldTyping = true;
+      } else {
+        await sock.presenceSubscribe(jid);
+        await sock.sendPresenceUpdate('composing', jid);
+        baileysComposing = true;
+        await sleep(typingMs);
+      }
+    } catch (err) {
+      console.warn(
+        `⚠️ Typing presence failed: ${String(err?.message || err).slice(0, 220)}`
+      );
+      // Keep a short natural pause so replies do not feel instantaneous.
+      await sleep(Math.min(typingMs, evo ? typingMs : 800));
+    }
+  }
 
   try {
     return await sendFn();
   } finally {
-    try {
-      if (sock?.__evolution || (isEvolutionEnabled() && sock?.tenantId)) {
-        await sendPresence(instanceNameForTenant(sock.tenantId), jidToNumber(jid), 'paused');
-      } else {
+    if (baileysComposing) {
+      try {
         await sock.sendPresenceUpdate('paused', jid);
+      } catch (err) {
+        console.warn(
+          `⚠️ Typing pause failed: ${String(err?.message || err).slice(0, 160)}`
+        );
       }
-    } catch {
-      // ignore
+    } else if (evo && !evolutionHeldTyping && connected) {
+      // Presence never started (or failed early) — best-effort clear, never block.
+      try {
+        await sendPresence(instanceNameForTenant(sock.tenantId), jidToNumber(jid), 'paused', 0);
+      } catch {
+        // ignore
+      }
     }
   }
 }
