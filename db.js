@@ -1827,6 +1827,15 @@ export async function adminUpdateTenant(id, patch = {}) {
         : current.timezone || countryResolved.timezone;
 
   const bulkCurrent = bulkSettingsFromRow(current);
+  const planRaw = patch.plan ?? patch.requested_plan;
+  if (planRaw !== undefined && planRaw !== null && planRaw !== '' &&
+      !['trial', 'starter', 'growth', 'business'].includes(String(planRaw).trim().toLowerCase())) {
+    throw new Error('Plan must be trial, growth, or business.');
+  }
+  const requestedPlan =
+    planRaw !== undefined && planRaw !== null && planRaw !== ''
+      ? normalizePlanPackage(planRaw)
+      : normalizePlanPackage(current.requested_plan);
   const bulkNext = bulkSettingsFromRow({
     warm_daily_limit: patch.warm_daily_limit ?? bulkCurrent.warm_daily_limit,
     cold_daily_limit: patch.cold_daily_limit ?? bulkCurrent.cold_daily_limit,
@@ -1863,7 +1872,8 @@ export async function adminUpdateTenant(id, patch = {}) {
         cold_daily_limit = $24,
         bulk_window_start_hour = $25,
         bulk_window_end_hour = $26,
-        bulk_cooldown_days = $27
+        bulk_cooldown_days = $27,
+        requested_plan = $28
     WHERE id = $1
     RETURNING *;
     `,
@@ -1895,6 +1905,7 @@ export async function adminUpdateTenant(id, patch = {}) {
       bulkNext.bulk_window_start_hour,
       bulkNext.bulk_window_end_hour,
       bulkNext.bulk_cooldown_days,
+      requestedPlan,
     ]
   );
   return publicTenant(result.rows[0]);

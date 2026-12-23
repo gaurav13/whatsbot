@@ -69,6 +69,7 @@ export function superAdminDashboardHtml() {
     }
     input.mini { width:88px; max-width:100%; }
     select.ai-provider, select.ai-model, input.ai-key { display:block; margin:4px 0 0; }
+    select.tenant-plan { display:block; margin:6px 0 4px; }
     .actions {
       display:flex;
       flex-wrap:wrap;
@@ -240,6 +241,12 @@ export function superAdminDashboardHtml() {
     )};
     const COUNTRY_OPTS = ${JSON.stringify(COUNTRIES.map((c) => ({ id: c.code, label: `${c.name} (${c.dial})` })))};
     const TZ_OPTS = ${JSON.stringify(WORKSPACE_TIMEZONES.map((tz) => ({ id: tz, label: tz })))};
+    const PLAN_OPTS = [
+      { id: 'trial', label: 'Starter (Trial)' },
+      { id: 'growth', label: 'Growth — ₹999/mo' },
+      { id: 'business', label: 'Business — ₹2,499/mo' }
+    ];
+    const PLAN_MSG_DEFAULTS = { trial: 50, growth: 1000, business: 4000 };
 
     function badge(text, cls) {
       return '<span class="badge ' + (cls || '') + '">' + text + '</span>';
@@ -324,15 +331,9 @@ export function superAdminDashboardHtml() {
             '<input class="mini bulk-win-end" type="number" min="1" max="24" style="width:56px" value="' + (t.bulk_window_end_hour ?? 18) + '" />' +
             '<label>Cool-down</label><input class="mini bulk-cooldown" type="number" min="0" max="365" style="width:56px" value="' + (t.bulk_cooldown_days ?? 7) + '" /></div></div>' +
             '<div><span class="col-label">Plan</span>' + acct +
-            '<br>' + badge(
-              t.requested_plan === 'business'
-                ? 'Business (₹2,499)'
-                : t.requested_plan === 'growth'
-                  ? 'Growth (₹999)'
-                  : 'Starter (Trial)',
-              t.requested_plan === 'business' || t.requested_plan === 'growth' ? 'byok' : 'warn'
-            ) +
-            (featsOn ? '<br>' + badge(featsOn + ' feature' + (featsOn === 1 ? '' : 's') + ' on', 'ok') : '') +
+            selectHtml('tenant-plan', PLAN_OPTS, t.requested_plan || 'trial') +
+            '<div class="email plan-quota-hint"></div>' +
+            (featsOn ? badge(featsOn + ' feature' + (featsOn === 1 ? '' : 's') + ' on', 'ok') : '') +
             '<input class="expires" type="datetime-local" value="' + expiresVal + '" style="margin-top:6px" />' +
             '<div class="email">Reset ' + resetLabel + '</div></div>' +
           '</div>' +
@@ -357,6 +358,23 @@ export function superAdminDashboardHtml() {
 
       body.querySelectorAll('button').forEach((btn) => {
         btn.onclick = () => act(btn);
+      });
+      body.querySelectorAll('.tenant').forEach((card) => {
+        const planSel = card.querySelector('.tenant-plan');
+        const msgInput = card.querySelector('.msg-quota');
+        const hint = card.querySelector('.plan-quota-hint');
+        if (!planSel || !msgInput) return;
+        msgInput.addEventListener('input', () => { msgInput.dataset.edited = '1'; });
+        planSel.addEventListener('change', () => {
+          const suggested = PLAN_MSG_DEFAULTS[planSel.value];
+          if (!suggested) return;
+          if (msgInput.dataset.edited === '1') {
+            hint.textContent = 'Suggested ' + suggested.toLocaleString() + ' msgs/mo — Msg kept as you typed.';
+            return;
+          }
+          msgInput.value = suggested;
+          hint.textContent = 'Msg set to ' + suggested.toLocaleString() + ' (plan default). Edit before Save to override.';
+        });
       });
       } catch (err) {
         console.error('Failed to load tenants', err);
@@ -397,6 +415,7 @@ export function superAdminDashboardHtml() {
               custom_api_key: card.querySelector('.ai-key').value,
               country: card.querySelector('.tenant-country') && card.querySelector('.tenant-country').value,
               timezone: card.querySelector('.tenant-tz') && card.querySelector('.tenant-tz').value,
+              plan: card.querySelector('.tenant-plan') && card.querySelector('.tenant-plan').value,
               warm_daily_limit: Number(card.querySelector('.bulk-warm').value),
               cold_daily_limit: Number(card.querySelector('.bulk-cold').value),
               bulk_window_start_hour: Number(card.querySelector('.bulk-win-start').value),

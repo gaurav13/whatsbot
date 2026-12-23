@@ -844,8 +844,14 @@ export function tenantDashboardPage() {
           t.ai_provider === 'master'
             ? 'Default is the admin platform model until a reply needs a fallback key.'
             : 'Default provider is ' + (t.ai_provider || 'deepseek') + '. Other saved keys are fallbacks only.';
+        const planName = t.requested_plan === 'business'
+          ? 'Business'
+          : t.requested_plan === 'growth'
+            ? 'Growth'
+            : 'Starter (Trial)';
         const quotaLine =
-          'Messages used: ' + (t.messages_used || 0) + ' / ' + (t.message_quota || 0) +
+          'Plan: ' + planName +
+          ' · Messages used: ' + (t.messages_used || 0) + ' / ' + (t.message_quota || 0) +
           ' · Platform tokens: ' + t.tokens_used + ' / ' + t.token_quota +
           (t.plan_expires_at ? ' · Plan expires ' + new Date(t.plan_expires_at).toLocaleDateString() : '') +
           (t.is_active === false ? ' · Account inactive' : '') +
