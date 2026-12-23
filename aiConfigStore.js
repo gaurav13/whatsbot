@@ -26,9 +26,9 @@ export const MODEL_CATALOG = [
     tier: 'premium',
   },
   {
-    id: 'gemini-2.5-flash-lite',
+    id: 'gemini-3.5-flash-lite',
     provider: 'gemini',
-    label: 'Google Gemini 2.5 Flash Lite',
+    label: 'Google Gemini 3.5 Flash Lite',
     tier: 'budget',
   },
   {
@@ -44,9 +44,9 @@ export const MODEL_CATALOG = [
     tier: 'budget',
   },
   {
-    id: 'llama-3.1-8b-instant',
+    id: 'openai/gpt-oss-20b',
     provider: 'groq',
-    label: 'Groq Llama 3.1 8B Instant',
+    label: 'Groq GPT-OSS 20B',
     tier: 'budget',
   },
   {
@@ -72,7 +72,7 @@ export const TENANT_AI_PROVIDERS = [
   },
   {
     id: 'groq',
-    label: 'Groq (Llama 3)',
+    label: 'Groq',
     keyUrl: 'https://console.groq.com/keys',
   },
   {
@@ -89,19 +89,39 @@ export const TENANT_AI_PROVIDERS = [
 
 export const TENANT_KEY_PROVIDERS = TENANT_AI_PROVIDERS.filter((p) => p.id !== 'master');
 
-/** After the preferred provider, Groq is first so Gemini 503/timeout/404 fail over to Llama quickly. */
+/** After the preferred provider, Groq is first so Gemini 503/timeout/404 fail over quickly. */
 export const AI_FALLBACK_ORDER = ['groq', 'deepseek', 'gemini', 'anthropic'];
 
+/** Current supported defaults. Retired ids are never used, even if still set in env. */
+export const SUPPORTED_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const SUPPORTED_GROQ_MODEL = 'openai/gpt-oss-20b';
+
+const RETIRED_MODEL_IDS = new Set([
+  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
+  'llama-3.1-8b-instant',
+  'llama-3.3-70b-versatile',
+  'groq/llama-3.3-70b-versatile',
+]);
+
+function envModel(name, fallback) {
+  const value = String(process.env[name] || '').trim();
+  if (!value || RETIRED_MODEL_IDS.has(value)) return fallback;
+  return value;
+}
+
 export const DEFAULT_MODEL_BY_PROVIDER = {
-  deepseek: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
-  groq: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
-  gemini: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
-  anthropic: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest',
+  deepseek: envModel('DEEPSEEK_MODEL', 'deepseek-chat'),
+  groq: envModel('GROQ_MODEL', SUPPORTED_GROQ_MODEL),
+  gemini: envModel('GEMINI_MODEL', SUPPORTED_GEMINI_MODEL),
+  anthropic: envModel('ANTHROPIC_MODEL', 'claude-3-5-sonnet-latest'),
 };
 
-/** Map deprecated or invalid model IDs to supported defaults. */
+/** Map deprecated or invalid model IDs to the current provider default (env override included). */
 export const MODEL_ALIASES = {
+  'gemini-2.5-flash-lite': DEFAULT_MODEL_BY_PROVIDER.gemini,
   'gemini-3.8-flash': DEFAULT_MODEL_BY_PROVIDER.gemini,
+  'llama-3.1-8b-instant': DEFAULT_MODEL_BY_PROVIDER.groq,
   'llama-3.3-70b-versatile': DEFAULT_MODEL_BY_PROVIDER.groq,
   'groq/llama-3.3-70b-versatile': DEFAULT_MODEL_BY_PROVIDER.groq,
 };
@@ -127,7 +147,7 @@ export function modelsForProvider(provider) {
 
 function defaultConfig() {
   return {
-    activeModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
+    activeModel: DEFAULT_MODEL_BY_PROVIDER.gemini,
     providers: {
       openai: {
         apiKey: process.env.OPENAI_API_KEY || '',
@@ -241,7 +261,7 @@ export function getActiveModelInfo() {
   const model =
     MODEL_CATALOG.find((m) => m.id === activeId) ||
     MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER.gemini) ||
-    MODEL_CATALOG.find((m) => m.id === 'gemini-2.5-flash-lite');
+    MODEL_CATALOG.find((m) => m.id === SUPPORTED_GEMINI_MODEL);
   const providerCfg = cfg.providers[model.provider] || {};
   return {
     model,
@@ -270,11 +290,14 @@ export function getPublicAiSettings() {
     };
   }
 
+  const activeId = resolveModelId(cfg.activeModel);
   const active =
-    MODEL_CATALOG.find((m) => m.id === cfg.activeModel) || MODEL_CATALOG[0];
+    MODEL_CATALOG.find((m) => m.id === activeId) ||
+    MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER.gemini) ||
+    MODEL_CATALOG[0];
 
   return {
-    activeModel: active?.id || null,
+    activeModel: active?.id || activeId || null,
     activeProvider: active?.provider || null,
     catalog: MODEL_CATALOG,
     providers,

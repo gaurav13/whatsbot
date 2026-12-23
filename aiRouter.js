@@ -72,23 +72,41 @@ function inspectAiError(err) {
   const nestedStatus = Number(nested?.code || nested?.status) || 0;
   const combined = `${status} ${nestedStatus} ${text} ${JSON.stringify(nested || {})}`.toLowerCase();
 
-  const invalidKey =
-    nestedStatus === 401 ||
-    nestedStatus === 403 ||
-    status === 401 ||
-    status === 403 ||
-    /api key.*(invalid|not found|revoked)|invalid api key|authentication fails|permission_denied|permission denied|unauthenticated|401|403/.test(
+  const billing =
+    nestedStatus === 402 ||
+    status === 402 ||
+    /insufficient[_\s-]?balance|insufficient[_\s-]?quota|payment required|out of credits|\b402\b/.test(
       combined
     );
+  const notFound =
+    !billing &&
+    (nestedStatus === 404 ||
+      status === 404 ||
+      /\b404\b|not_found|no longer available|does not exist|unknown model|invalid model|model[^\n]{0,80}not (found|supported|available)/.test(
+        combined
+      ));
+  const invalidKey =
+    !billing &&
+    !notFound &&
+    (nestedStatus === 401 ||
+      nestedStatus === 403 ||
+      status === 401 ||
+      status === 403 ||
+      /invalid api key|api key (is )?(invalid|not valid|revoked)|authentication fails|unauthenticated|permission[_\s]?denied|\b401\b|\b403\b/.test(
+        combined
+      ));
   const badRequest =
     !invalidKey &&
+    !billing &&
+    !notFound &&
     (nestedStatus === 400 ||
       status === 400 ||
       /invalid_argument|bad request/.test(combined));
   const quota =
-    nestedStatus === 429 ||
-    status === 429 ||
-    /resource_exhausted|quota exceeded|rate[- ]limit|too many requests|429/.test(combined);
+    !billing &&
+    (nestedStatus === 429 ||
+      status === 429 ||
+      /resource_exhausted|quota exceeded|rate[- ]limit|too many requests|\b429\b/.test(combined));
   const unavailable =
     nestedStatus === 503 ||
     status === 503 ||
@@ -96,15 +114,10 @@ function inspectAiError(err) {
     status === 504 ||
     /unavailable|high demand|overloaded|503|502|504/.test(combined);
   const timeout = /timeout|etimedout|econnreset|fetch failed|network|aborted/i.test(combined);
-  const notFound =
-    nestedStatus === 404 ||
-    status === 404 ||
-    /not_found|not found|404|does not exist|unknown model|invalid model|model.*not (found|supported)/.test(
-      combined
-    );
 
   let kind = 'error';
-  if (invalidKey) kind = 'invalid_key';
+  if (billing) kind = 'billing';
+  else if (invalidKey) kind = 'invalid_key';
   else if (badRequest) kind = 'bad_request';
   else if (notFound) kind = 'not_found';
   else if (quota) kind = 'quota';
@@ -124,15 +137,15 @@ function inspectAiError(err) {
     kind,
     status: httpStatus,
     message: cleanMessage,
-    retryable: kind !== 'invalid_key',
-    shouldSkipKey: kind !== 'bad_request',
+    retryable: kind !== 'invalid_key' && kind !== 'billing',
+    shouldSkipKey: kind !== 'bad_request' && kind !== 'not_found',
     skipMs:
-      kind === 'bad_request'
+      kind === 'bad_request' || kind === 'not_found'
         ? 0
         : kind === 'invalid_key'
           ? 6 * 60 * 60 * 1000
-          : kind === 'not_found'
-            ? 10 * 60 * 1000
+          : kind === 'billing'
+            ? 30 * 60 * 1000
             : kind === 'quota'
               ? 30 * 60 * 1000
               : kind === 'unavailable'
@@ -301,7 +314,7 @@ async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
   } catch (err) {
     const info = inspectAiError(err);
     console.warn(
-      `⚠️ AI error provider=gemini model=${modelId} status=${info.status || 'n/a'} key=${maskKeyTail(apiKey)} error=${info.message}`
+      `⚠️ AI error provider=gemini model=${modelId} status=${info.status || 'n/a'} kind=${info.kind} key=${maskKeyTail(apiKey)} error=${info.message}`
     );
     throw err;
   }
@@ -385,10 +398,20 @@ function platformKeyForProvider(cfg, provider) {
   return String(cfg?.providers?.[provider]?.apiKey || '').trim();
 }
 
+function catalogModel(provider, modelId) {
+  const id = resolveModelId(modelId);
+  if (!id) return null;
+  return (
+    MODEL_CATALOG.find((m) => m.id === id && (!provider || m.provider === provider)) ||
+    MODEL_CATALOG.find((m) => m.id === id) ||
+    (provider ? { id, provider, label: id, tier: 'custom' } : null)
+  );
+}
+
 function defaultModelForProvider(provider, preferredModel) {
   if (preferredModel?.provider === provider) return preferredModel;
   return (
-    MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER[provider]) ||
+    catalogModel(provider, DEFAULT_MODEL_BY_PROVIDER[provider]) ||
     MODEL_CATALOG.find((m) => m.provider === provider) ||
     null
   );
@@ -487,9 +510,8 @@ function modelForTenant(tenantRow, master) {
   }
 
   return (
-    MODEL_CATALOG.find((m) => m.id === modelId && m.provider === provider) ||
-    MODEL_CATALOG.find((m) => m.id === modelId) ||
-    MODEL_CATALOG.find((m) => m.id === DEFAULT_MODEL_BY_PROVIDER[provider]) ||
+    catalogModel(provider, modelId) ||
+    catalogModel(provider, DEFAULT_MODEL_BY_PROVIDER[provider]) ||
     MODEL_CATALOG.find((m) => m.provider === provider) ||
     master.model ||
     MODEL_CATALOG.find((m) => m.id === 'deepseek-chat')
@@ -616,7 +638,7 @@ export async function generateAiReply(userQuery, systemInstruction, options = {}
       markCandidateSkipped(candidate, info);
       const next = candidates[i + 1];
       console.warn(
-        `⚠️ AI fallback provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} status=${info.status || 'n/a'} key=${maskKeyTail(apiKey)} error=${info.message}` +
+        `⚠️ AI fallback provider=${model.provider} model=${model.id} billing=${billingSource || 'n/a'} status=${info.status || 'n/a'} kind=${info.kind} key=${maskKeyTail(apiKey)} error=${info.message}` +
           (next ? ` → trying ${next.model.provider}/${next.model.id} key=${maskKeyTail(next.apiKey)}` : ' (no further keys)')
       );
       if (!next) break;
@@ -624,15 +646,20 @@ export async function generateAiReply(userQuery, systemInstruction, options = {}
   }
 
   if (lastError instanceof QuotaExceededError) throw lastError;
+  const lastInfo = inspectAiError(lastError);
   const skips = listAiSkipWarnings();
   const skipNote = skips.length
-    ? ` Failed keys: ${skips.map((s) => `${s.provider} ${s.key_tail} ${s.reason}`).join('; ')}.`
+    ? ` Failed keys: ${skips.map((s) => `${s.provider} ${s.key_tail} ${s.reason}: ${s.detail}`).join('; ')}.`
     : '';
-  throw new Error(
-    redactSecrets(
-      `${lastError?.message || lastError || 'AI request failed'}.${skipNote} Replace or clear the failed key in Setup / AI.`
-    )
-  );
+  const hint =
+    lastInfo.kind === 'invalid_key'
+      ? 'Replace or clear the failed key in Setup / AI.'
+      : lastInfo.kind === 'billing'
+        ? 'The provider reported insufficient balance.'
+        : lastInfo.kind === 'not_found'
+          ? 'That model is not available. Update the model in Setup / AI.'
+          : 'Try again in a moment.';
+  throw new Error(redactSecrets(`${lastInfo.message || 'AI request failed'}.${skipNote} ${hint}`));
 }
 
 export function listSupportedModels() {
@@ -641,9 +668,10 @@ export function listSupportedModels() {
 
 export function peekActiveAi() {
   const cfg = loadAiConfig();
-  const model = MODEL_CATALOG.find((m) => m.id === cfg.activeModel);
+  const activeId = resolveModelId(cfg.activeModel);
+  const model = MODEL_CATALOG.find((m) => m.id === activeId);
   return {
-    activeModel: cfg.activeModel,
+    activeModel: model?.id || activeId || cfg.activeModel,
     activeProvider: model?.provider || null,
   };
 }
