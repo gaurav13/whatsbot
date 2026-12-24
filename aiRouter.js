@@ -289,13 +289,54 @@ async function callAnthropic({ apiKey, model, systemInstruction, userQuery }) {
   };
 }
 
+/** Gemini 3.x rejects thinkingBudget 0. Use the lowest thinking level instead. */
+function geminiThinkingConfig(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (/(^|\/)gemini-3/.test(id)) return { thinkingLevel: 'MINIMAL' };
+  return { thinkingBudget: 0 };
+}
+
+function geminiRequestSummary(modelId, config, systemInstruction, userQuery) {
+  return {
+    apiVersion: 'v1beta',
+    model: modelId,
+    contentsChars: String(userQuery || '').length,
+    systemInstructionChars: String(systemInstruction || '').length,
+    config: {
+      systemInstruction: systemInstruction ? 'set' : 'missing',
+      thinkingConfig: config?.thinkingConfig || null,
+    },
+  };
+}
+
+function rawGeminiError(err) {
+  const payload = err?.error || err?.response?.data || null;
+  let text = '';
+  try {
+    text = payload ? JSON.stringify(payload) : String(err?.message || err || '');
+  } catch {
+    text = String(err?.message || err || '');
+  }
+  return redactSecrets(text).replace(/\s+/g, ' ').trim().slice(0, 700);
+}
+
 async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
   requireKey('gemini', apiKey);
   const modelId = resolveModelId(model.id) || DEFAULT_MODEL_BY_PROVIDER.gemini;
+  const config = {
+    systemInstruction,
+    thinkingConfig: geminiThinkingConfig(modelId),
+  };
   const ai = new GoogleGenAI({
     apiKey,
-    httpOptions: { timeout: GEMINI_TIMEOUT_MS },
+    httpOptions: { timeout: GEMINI_TIMEOUT_MS, apiVersion: 'v1beta' },
   });
+
+  if (String(process.env.GEMINI_DEBUG_REQUEST || '') === '1') {
+    console.log(
+      `🧪 Gemini request key=${maskKeyTail(apiKey)} ${JSON.stringify(geminiRequestSummary(modelId, config, systemInstruction, userQuery))}`
+    );
+  }
 
   let response;
   try {
@@ -303,10 +344,7 @@ async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
       ai.models.generateContent({
         model: modelId,
         contents: userQuery,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingBudget: 0 },
-        },
+        config,
       }),
       GEMINI_TIMEOUT_MS,
       `gemini/${modelId}`
@@ -316,6 +354,10 @@ async function callGemini({ apiKey, model, systemInstruction, userQuery }) {
     console.warn(
       `⚠️ AI error provider=gemini model=${modelId} status=${info.status || 'n/a'} kind=${info.kind} key=${maskKeyTail(apiKey)} error=${info.message}`
     );
+    console.warn(
+      `⚠️ Gemini request key=${maskKeyTail(apiKey)} ${JSON.stringify(geminiRequestSummary(modelId, config, systemInstruction, userQuery))}`
+    );
+    console.warn(`⚠️ Gemini raw error key=${maskKeyTail(apiKey)} ${rawGeminiError(err)}`);
     throw err;
   }
 
